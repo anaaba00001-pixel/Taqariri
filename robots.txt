@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://taqariri-schools.vercel.app/sitemap.xml
