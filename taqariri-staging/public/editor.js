@@ -18,6 +18,8 @@ function changed(){track();render();clearTimeout(timer);timer=setTimeout(persist
 function boot(){
  function show(){d=upgrade(d);ready=true;setup();track(true);persist();panel();render();
  const q=new URLSearchParams(location.search),id=q.get('report'),template=q.get('template');
+ const sync=q.get('sync');if(sync&&/^[a-zA-Z0-9_-]{1,80}$/.test(sync)){history.replaceState(null,'',location.pathname);openSync(sync);return}
+ const cloud=q.get('cloud');if(cloud&&/^[a-zA-Z0-9_-]{1,80}$/.test(cloud)){history.replaceState(null,'',location.pathname);openCloud(cloud);return}
  if(id||q.get('new')==='1'){history.replaceState(null,'',location.pathname);if(id&&docs.some(x=>x.id===id))loadDoc(id);else if(id)note('التقرير غير موجود في هذا المتصفح.');else start(false,template);}
  }
  function fallback(){db=null;try{let s=JSON.parse(localStorage.getItem(key));if(s){docs=s.docs;profiles=s.profiles||[];d=s.d||JSON.parse(localStorage.getItem(key+s.id))||fresh()}}catch{}show()}
@@ -256,7 +258,12 @@ function paint(e){if(!painting)return;let c=$('brush'),b=c.getBoundingClientRect
 $('brush').onpointerdown=e=>{painting=true;lastPoint=null;e.currentTarget.setPointerCapture(e.pointerId);paint(e)}
 $('brush').onpointermove=paint;$('brush').onlostpointercapture=$('brush').onpointerup=$('brush').onpointercancel=()=>painting=false
 function commitBlur(){d.images[brushAt].src=$('brush').toDataURL('image/jpeg',.92);$('brushBox').close();refresh();persist();note('تم تطبيق التغبيش على الصورة')}
-function getAll(){if(!db)return Promise.resolve(docs.map(a=>JSON.parse(localStorage.getItem(key+a.id))));return new Promise((ok,no)=>{let r=db.transaction('reports').objectStore('reports').getAll();r.onsuccess=()=>ok(r.result.filter(a=>a.images));r.onerror=no})}
+async function openSync(id){if(!ready||busy)return;busy++;try{
+ const [r,a]=await Promise.all([fetch('/api/reports/'+encodeURIComponent(id),{credentials:'same-origin',cache:'no-store'}),fetch('/api/account',{credentials:'same-origin',cache:'no-store'})]);if(!r.ok||!a.ok)throw Error();const info=await a.json(),remote=await r.json();if(!info.authenticated||!info.user?.id||remote.id!==id||!Number.isInteger(remote.revision))throw Error();
+ const report=validate(remote.content);if(confirm('فتح نسخة محلية مرتبطة بالتقرير السحابي؟ لن تُحذف أي نسخة موجودة على هذا الجهاز.')){persist();localStorage.setItem('taqariri-sync:'+info.user.id+':'+report.id,JSON.stringify({id:remote.id,revision:remote.revision}));switchTo(report);note('تم فتح الإصدار '+remote.revision+' من التقرير السحابي')}
+ }catch{alert('تعذّر فتح التقرير السحابي. تحقق من الحساب والاشتراك.')}finally{busy--}}
+async function openCloud(id){if(!ready||busy)return;busy++;try{const r=await fetch('/api/backups/'+encodeURIComponent(id),{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw Error();const report=validate(await r.json());if(confirm('استعادة النسخة السحابية كتقرير مستقل على هذا الجهاز؟')){persist();switchTo(report);note('تمت استعادة النسخة السحابية')}}catch{alert('تعذّر فتح النسخة السحابية. تحقق من الحساب والاشتراك.')}finally{busy--}}
+function getAll(){if(!db)return Promise.resolve(docs.map(a=>JSON.parse(localStorage.getItem(key+a.id))));return new Promise((ok,no)=>{let r=db.transaction('reports').objectStore('reports').getAll();r.onsuccess=()=>ok(r.result.filter(a=>a.images&&docs.some(x=>x.id===a.id)));r.onerror=no})}
 async function backupAll(){if(busy||!ready)return;persist();busy++;try{let reports=await getAll();if(!reports.length||reports.some(a=>!a)||docs.some(meta=>meta.id!==d.id&&!reports.some(x=>x.id===meta.id)))throw Error();let i=reports.findIndex(a=>a.id===d.id);if(i<0)reports.push(snap(d));else reports[i]=snap(d)
 download(new Blob([JSON.stringify({format:'taqariri-v4',reports,profiles,current:d.id})],{type:'application/json'}),'تقاريري-'+new Date().toISOString().slice(0,10)+'.json');note('تم تجهيز نسخة تضم '+reports.length+' من التقارير')}catch{alert('تعذّر جمع التقارير. احفظ التقرير الحالي بصيغة HTML.')}finally{busy--}}
 function validate(a){

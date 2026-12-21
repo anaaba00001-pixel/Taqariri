@@ -9,13 +9,13 @@ const cookie=(value,age)=>COOKIE+"="+value+"; Path=/; HttpOnly; Secure; SameSite
 function sessionToken(req){const s=req.headers.get("Cookie")||"";return s.split(";").map(x=>x.trim()).find(x=>x.startsWith(COOKIE+"="))?.slice(COOKIE.length+1)||""}
 async function hashPass(password,salt,iterations=ITERATIONS){const key=await crypto.subtle.importKey("raw",enc.encode(password),"PBKDF2",false,["deriveBits"]);return hex(new Uint8Array(await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",salt:unhex(salt),iterations},key,256)))}
 async function equal(a,b){if(!/^[a-f0-9]{64}$/.test(a)||!/^[a-f0-9]{64}$/.test(b))return false;const key=await crypto.subtle.importKey("raw",unhex(a),{name:"HMAC",hash:"SHA-256"},false,["sign","verify"]);const msg=enc.encode("taqariri-password-check");const alt=await crypto.subtle.importKey("raw",unhex(b),{name:"HMAC",hash:"SHA-256"},false,["sign"]);return crypto.subtle.verify("HMAC",key,await crypto.subtle.sign("HMAC",alt,msg),msg)}
-async function body(req){if(!(req.headers.get("Content-Type")||"").toLowerCase().startsWith("application/json"))throw Error("invalid_request");let data="",size=0;const stream=req.body?.getReader();if(!stream)throw Error("invalid_request");const dec=new TextDecoder();for(;;){const {done,value}=await stream.read();if(done)break;size+=value.byteLength;if(size>8192){await stream.cancel();throw Error("invalid_request")}data+=dec.decode(value,{stream:true})}data+=dec.decode();try{const parsed=JSON.parse(data);if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw Error();return parsed}catch{throw Error("invalid_request")}}
+async function body(req,max=8192){if(!(req.headers.get("Content-Type")||"").toLowerCase().startsWith("application/json"))throw Error("invalid_request");let data="",size=0;const stream=req.body?.getReader();if(!stream)throw Error("invalid_request");const dec=new TextDecoder();for(;;){const {done,value}=await stream.read();if(done)break;size+=value.byteLength;if(size>max){await stream.cancel();throw Error("invalid_request")}data+=dec.decode(value,{stream:true})}data+=dec.decode();try{const parsed=JSON.parse(data);if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw Error();return parsed}catch{throw Error("invalid_request")}}
 async function limit(env,req,subject,action){const stamp=Math.floor(now()/900)*900,ip=req.headers.get("CF-Connecting-IP")||"unknown";const k1=await sha(env.AUTH_RATE_SECRET+"|ip|"+ip),k2=await sha(env.AUTH_RATE_SECRET+"|"+action+"|"+subject);const seeds=[{key:k1,max:20},{key:k2,max:5}];for(const {key,max} of seeds){const row=await env.DB.prepare("INSERT INTO auth_rate_limits(key,window_start,count) VALUES(?,?,1) ON CONFLICT(key,window_start) DO UPDATE SET count=count+1 RETURNING count").bind(key,stamp).first();if(!row||row.count>max)return false}await env.DB.prepare("DELETE FROM auth_rate_limits WHERE window_start < ?").bind(stamp-DAY).run();return true}
 async function sendLink(env,email,purpose){const t=random(),expires=now()+1800;await env.DB.prepare("DELETE FROM auth_tokens WHERE expires_at < ?").bind(now()).run();await env.DB.prepare("INSERT INTO auth_tokens(token_hash,purpose,email,expires_at) VALUES(?,?,?,?)").bind(await sha(t),purpose,email,expires).run();const url=ORIGIN+"/saas.html?view="+(purpose==="signup"?"complete":"reset")+"#token="+t;const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{"Authorization":"Bearer "+env.RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:env.RESEND_FROM,to:[email],subject:purpose==="signup"?"تفعيل حساب تقاريري":"استعادة كلمة المرور | تقاريري",text:"افتح الرابط خلال 30 دقيقة: "+url+"\nإذا لم تطلب الرابط فتجاهل هذه الرسالة."})});if(!response.ok){await env.DB.prepare("DELETE FROM auth_tokens WHERE token_hash=?").bind(await sha(t)).run();console.error(JSON.stringify({event:"transactional_email_failed"}))}}
 async function takeToken(env,token,purpose){if(!tokenOK(token))return null;return env.DB.prepare("UPDATE auth_tokens SET consumed_at=? WHERE token_hash=? AND purpose=? AND consumed_at IS NULL AND expires_at>? RETURNING email").bind(now(),await sha(token),purpose,now()).first()}
 async function newSession(env,user){const t=random(),stamp=now();await env.DB.prepare("DELETE FROM auth_sessions WHERE expires_at < ?").bind(stamp).run();await env.DB.prepare("INSERT INTO auth_sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)").bind(await sha(t),user,stamp+7*DAY,stamp).run();return cookie(t,7*DAY)}
 async function current(env,req){const t=sessionToken(req);if(!tokenOK(t))return null;return env.DB.prepare("SELECT c.user_id,c.email,c.display_name FROM auth_sessions s JOIN auth_credentials c ON c.user_id=s.user_id WHERE s.token_hash=? AND s.expires_at>?").bind(await sha(t),now()).first()}
-async function account(env,req){const user=await current(env,req);if(!user)return json({authenticated:false});const active=await env.DB.prepare("SELECT p.name,s.status,s.ends_at FROM subscriptions s JOIN plans p ON p.id=s.plan_id WHERE s.user_id=? AND s.status='active' AND s.ends_at IS NOT NULL AND datetime(s.ends_at)>CURRENT_TIMESTAMP ORDER BY datetime(s.ends_at) DESC LIMIT 1").bind(user.user_id).first();const {results:invoices}=await env.DB.prepare("SELECT number,issued_at,amount_halalas,status FROM invoices WHERE user_id=? ORDER BY issued_at DESC LIMIT 100").bind(user.user_id).all();return json({authenticated:true,user:{name:user.display_name,email:user.email},subscription:active||{name:"الباقة المجانية",status:"free",ends_at:null},invoices})}
+async function account(env,req){const user=await current(env,req);if(!user)return json({authenticated:false});const active=await activePlan(env,user.user_id);const {results:invoices}=await env.DB.prepare("SELECT number,issued_at,amount_halalas,status FROM invoices WHERE user_id=? ORDER BY issued_at DESC LIMIT 100").bind(user.user_id).all();return json({authenticated:true,user:{id:user.user_id,name:user.display_name,email:user.email},admin:await isAdmin(env,user.user_id),subscription:active||{name:"الباقة المجانية",status:"free",ends_at:null},invoices})}
 async function auth(env,req,action){if(!["signup","forgot","complete","login","reset","logout"].includes(action))return json({error:"not_found"},404);if(req.method!=="POST")return json({error:"method_not_allowed"},405,{Allow:"POST"});if(req.headers.get("Origin")!==ORIGIN)return json({error:"invalid_request"},403);if(!authReady(env))return json({error:"auth_not_configured"},503);const v=await body(req),email=emailOf(v.email);if(action==="logout"){const t=sessionToken(req);if(tokenOK(t))await env.DB.prepare("DELETE FROM auth_sessions WHERE token_hash=?").bind(await sha(t)).run();return json({ok:true},200,{"Set-Cookie":cookie("",0)})}
  if(["signup","forgot","login"].includes(action)&&!okEmail(email))return json({error:"invalid_request"},400);
  if(!await limit(env,req,email||"token",action))return json({error:"too_many_requests"},429);
@@ -27,12 +27,83 @@ async function auth(env,req,action){if(!["signup","forgot","complete","login","r
  if(action==="complete"){const already=await env.DB.prepare("SELECT user_id FROM auth_credentials WHERE email=?").bind(rec.email).first();if(already)return json({error:"invalid_token"},400);const id=crypto.randomUUID();await env.DB.batch([env.DB.prepare("INSERT INTO users(id,auth_provider,auth_subject,email) VALUES(?,'email',?,?)").bind(id,rec.email,rec.email),env.DB.prepare("INSERT INTO auth_credentials(user_id,email,display_name,password_hash,password_salt,password_iterations) VALUES(?,?,?,?,?,?)").bind(id,rec.email,v.name.trim(),hash,salt,ITERATIONS)]);return json({ok:true},200,{"Set-Cookie":await newSession(env,id)})}
  const old=await env.DB.prepare("SELECT user_id FROM auth_credentials WHERE email=?").bind(rec.email).first();if(!old)return json({error:"invalid_token"},400);await env.DB.batch([env.DB.prepare("UPDATE auth_credentials SET password_hash=?,password_salt=?,password_iterations=? WHERE user_id=?").bind(hash,salt,ITERATIONS,old.user_id),env.DB.prepare("DELETE FROM auth_sessions WHERE user_id=?").bind(old.user_id)]);return json({ok:true})
 }
+async function isAdmin(env,uid){return !!(await env.DB.prepare("SELECT user_id FROM platform_admins WHERE user_id=?").bind(uid).first())}
+async function activePlan(env,uid){
+ const p=await env.DB.prepare("SELECT p.id,p.name,s.status,s.ends_at FROM subscriptions s JOIN plans p ON p.id=s.plan_id WHERE s.user_id=? AND s.status='active' AND p.active=1 AND p.price_halalas>0 AND datetime(s.ends_at)>CURRENT_TIMESTAMP ORDER BY datetime(s.ends_at) DESC LIMIT 1").bind(uid).first();
+ if(p)return {...p,source:"paid"};
+ if(env.ADMIN_TRIALS_ENABLED==="1"){const t=await env.DB.prepare("SELECT p.id,p.name,t.ends_at FROM admin_trials t JOIN plans p ON p.id=t.plan_id WHERE t.user_id=? AND p.active=1 AND datetime(t.ends_at)>CURRENT_TIMESTAMP").bind(uid).first();if(t)return {...t,status:"active",source:"trial"}}
+ return null;
+}
 async function entitlement(env,user){
- const active=user&&await env.DB.prepare("SELECT p.id,p.name FROM subscriptions s JOIN plans p ON p.id=s.plan_id WHERE s.user_id=? AND s.status='active' AND p.active=1 AND p.price_halalas>0 AND datetime(s.ends_at)>CURRENT_TIMESTAMP ORDER BY datetime(s.ends_at) DESC LIMIT 1").bind(user.user_id).first();
- return {plan:active?.name||"مجانية",plan_id:active?.id||"free",cloud_reports:Boolean(active&&env.CLOUD_REPORTS_ENABLED==="1"),local_reports:true};
+ const active=user&&await activePlan(env,user.user_id);
+ return {plan:active?.name||"مجانية",plan_id:active?.id||"free",source:active?.source||"free",ends_at:active?.ends_at||null,cloud_reports:Boolean(active&&env.CLOUD_REPORTS_ENABLED==="1"),local_reports:true,cloud_backups:Boolean(active&&env.CLOUD_REPORTS_ENABLED==="1"&&env.REPORT_BUCKET),cloud_images:Boolean(active&&env.CLOUD_REPORTS_ENABLED==="1"&&env.REPORT_BUCKET),report_limit:active?1000:0,folder_limit:active?100:0};
 }
 const safeId=s=>typeof s==="string"&&/^[a-zA-Z0-9_-]{1,80}$/.test(s);
 const bounded=(s,max)=>typeof s==="string"&&s.trim().length<=max;
+// Private immutable backups; no public object URL or client-provided R2 key.
+async function backups(env,req,path,uid){
+ if(!env.REPORT_BUCKET)return json({error:"storage_not_configured"},503);
+ const method=req.method;
+ if(path==="/api/backups"){
+  if(method==="GET"){const {results}=await env.DB.prepare("SELECT id,title,byte_size,created_at FROM report_backups WHERE user_id=? AND status='ready' ORDER BY created_at DESC LIMIT 100").bind(uid).all();return json({backups:results})}
+  if(method!=="POST")return json({error:"method_not_allowed"},405);
+  const v=await body(req,8*1024*1024);
+  if(!bounded(v.title,200)||!v.content||typeof v.content!=="object"||Array.isArray(v.content)||!Array.isArray(v.content.images)||v.content.images.length!==6||!Array.isArray(v.content.marks)||v.content.marks.length!==4)return json({error:"invalid_request"},400);
+  const payload=JSON.stringify(v.content),bytes=enc.encode(payload).byteLength,id=crypto.randomUUID(),key=uid+"/"+id+".json";
+  const reserved=await env.DB.prepare("INSERT INTO report_backups(id,user_id,title,object_key,byte_size,status) SELECT ?,?,?,?,?,'pending' WHERE (SELECT COUNT(*) FROM report_backups WHERE user_id=?)<100 RETURNING id").bind(id,uid,v.title.trim(),key,bytes,uid).first();
+  if(!reserved)return json({error:"backup_limit"},409);
+  try{await env.REPORT_BUCKET.put(key,payload,{httpMetadata:{contentType:"application/json"}});await env.DB.prepare("UPDATE report_backups SET status='ready' WHERE id=? AND user_id=?").bind(id,uid).run()}
+  catch{try{await env.REPORT_BUCKET.delete(key);await env.DB.prepare("DELETE FROM report_backups WHERE id=? AND user_id=? AND status='pending'").bind(id,uid).run()}catch{}return json({error:"storage_unavailable"},503)}
+  return json({id},201);
+ }
+ const m=path.match(/^\/api\/backups\/([^/]+)$/);
+ if(!m||!safeId(m[1]))return json({error:"not_found"},404);
+ if(method!=="GET")return json({error:"method_not_allowed"},405);
+ const row=await env.DB.prepare("SELECT object_key FROM report_backups WHERE id=? AND user_id=? AND status='ready'").bind(m[1],uid).first();
+ if(!row)return json({error:"not_found"},404);
+ const object=await env.REPORT_BUCKET.get(row.object_key);
+ if(!object)return json({error:"storage_unavailable"},503);
+ return new Response(object.body,{headers:{...security,"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
+}
+async function adminApi(env,req,path){
+ if(!authReady(env))return json({error:"authentication_required"},401);
+ const user=await current(env,req);if(!user)return json({error:"authentication_required"},401);
+ if(!await isAdmin(env,user.user_id))return json({error:"forbidden"},403);
+ if(path==="/api/admin/overview"&&req.method==="GET"){
+  const counts=await env.DB.prepare("SELECT (SELECT COUNT(*) FROM users) AS users,(SELECT COUNT(DISTINCT user_id) FROM subscriptions WHERE status='active' AND datetime(ends_at)>CURRENT_TIMESTAMP) AS paid_subscribers,(SELECT COUNT(*) FROM reports) AS reports,(SELECT COUNT(*) FROM invoices WHERE status='paid') AS paid_invoices,(SELECT COALESCE(SUM(amount_halalas),0) FROM invoices WHERE status='paid') AS paid_halalas,(SELECT COUNT(*) FROM admin_trials WHERE datetime(ends_at)>CURRENT_TIMESTAMP) AS trials").first();
+  return json({counts,trial_management:env.ADMIN_TRIALS_ENABLED==="1"});
+ }
+ if(path==="/api/admin/users"&&req.method==="GET"){
+  const q=new URL(req.url).searchParams,offset=Number(q.get("offset")||0);if(!Number.isInteger(offset)||offset<0||offset>100000)return json({error:"invalid_request"},400);
+  const {results}=await env.DB.prepare("SELECT u.id,u.email,c.display_name,u.created_at,(SELECT p.name FROM subscriptions s JOIN plans p ON p.id=s.plan_id WHERE s.user_id=u.id AND s.status='active' AND datetime(s.ends_at)>CURRENT_TIMESTAMP ORDER BY datetime(s.ends_at) DESC LIMIT 1) AS paid_plan,(SELECT MAX(s.ends_at) FROM subscriptions s WHERE s.user_id=u.id AND s.status='active' AND datetime(s.ends_at)>CURRENT_TIMESTAMP) AS paid_until,t.plan_id AS trial_plan,t.ends_at AS trial_until FROM users u LEFT JOIN auth_credentials c ON c.user_id=u.id LEFT JOIN admin_trials t ON t.user_id=u.id ORDER BY u.created_at DESC,u.id LIMIT 50 OFFSET ?").bind(offset).all();
+  return json({users:results,offset});
+ }
+ if(path==="/api/admin/audit"&&req.method==="GET"){const {results}=await env.DB.prepare("SELECT action,actor_id,target_id,detail,created_at FROM admin_audit ORDER BY created_at DESC,id DESC LIMIT 50").all();return json({events:results})}
+ if(path==="/api/admin/trial"&&req.method==="POST"){
+  if(req.headers.get("Origin")!==ORIGIN)return json({error:"invalid_request"},403);
+  if(env.ADMIN_TRIALS_ENABLED!=="1")return json({error:"trial_management_disabled"},403);
+  const v=await body(req);if(!safeId(v.user_id)||!["grant","revoke"].includes(v.action)||v.user_id===user.user_id)return json({error:"invalid_request"},400);
+  if(!await env.DB.prepare("SELECT id FROM users WHERE id=?").bind(v.user_id).first())return json({error:"not_found"},404);
+  if(v.action==="grant"&&(!["monthly","yearly"].includes(v.plan_id)||!Number.isInteger(v.days)||v.days<1||v.days>90))return json({error:"invalid_request"},400);
+  const expiry=v.action==="grant"?new Date(Date.now()+v.days*DAY*1000).toISOString():null;
+  const change=v.action==="grant"?env.DB.prepare("INSERT INTO admin_trials(user_id,plan_id,ends_at,assigned_by) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET plan_id=excluded.plan_id,ends_at=excluded.ends_at,assigned_by=excluded.assigned_by,updated_at=CURRENT_TIMESTAMP").bind(v.user_id,v.plan_id,expiry,user.user_id):env.DB.prepare("DELETE FROM admin_trials WHERE user_id=?").bind(v.user_id);
+  await env.DB.batch([change,env.DB.prepare("INSERT INTO admin_audit(id,actor_id,target_id,action,detail) VALUES(?,?,?,?,?)").bind(crypto.randomUUID(),user.user_id,v.user_id,v.action==="grant"?"trial_granted":"trial_revoked",JSON.stringify({plan:v.plan_id||null,ends_at:expiry}))]);
+  return json({ok:true,ends_at:expiry});
+ }
+ return json({error:"not_found"},404);
+}
+// Stored report snapshots use D1 for text and private R2 for image-heavy payloads.
+// Inline object references are generated server side; never dereference client supplied keys.
+async function reportStorage(env,uid,id,content){
+ const payload=JSON.stringify(content),size=enc.encode(payload).byteLength;
+ const media=JSON.stringify(content).includes("data:image/");
+ if(!media&&size<=65536)return {data:payload,key:null};
+ if(!env.REPORT_BUCKET)return null;
+ const key=uid+"/sync/"+id+"/"+crypto.randomUUID()+".json";
+ await env.REPORT_BUCKET.put(key,payload,{httpMetadata:{contentType:"application/json"}});
+ return {data:"{}",key};
+}
+async function dropAsset(env,key){if(key&&env.REPORT_BUCKET)try{await env.REPORT_BUCKET.delete(key)}catch{console.error("sync_cleanup_required")}}
 async function productApi(env,req,path){
  const method=req.method;
  if(method!=="GET"&&req.headers.get("Origin")!==ORIGIN)return json({error:"invalid_request"},403);
@@ -49,6 +120,7 @@ async function productApi(env,req,path){
  }
  if(path==="/api/templates"&&method==="GET"){const {results}=await env.DB.prepare("SELECT id,name,content_json FROM report_templates WHERE user_id IS NULL OR user_id=? ORDER BY name LIMIT 100").bind(uid).all();return json({templates:results.map(x=>({id:x.id,name:x.name,content:JSON.parse(x.content_json)}))})}
  const access=await entitlement(env,user);if(!access.cloud_reports)return json({error:"cloud_reports_not_enabled"},403);
+ if(path==="/api/backups"||path.startsWith("/api/backups/"))return backups(env,req,path,uid);
  if(path==="/api/folders"){
   if(method==="GET"){const {results}=await env.DB.prepare("SELECT id,name FROM report_folders WHERE user_id=? ORDER BY name LIMIT 100").bind(uid).all();return json({folders:results})}
   if(method!=="POST")return json({error:"method_not_allowed"},405);
@@ -56,17 +128,61 @@ async function productApi(env,req,path){
   const id=crypto.randomUUID();const n=await env.DB.prepare("INSERT OR IGNORE INTO report_folders(id,user_id,name) SELECT ?,?,? WHERE (SELECT COUNT(*) FROM report_folders WHERE user_id=?)<100 RETURNING id").bind(id,uid,v.name.trim(),uid).first();return n?json({id,name:v.name.trim()},201):json({error:"duplicate_or_limit"},409);
  }
  if(path==="/api/reports"){
-  if(method==="GET"){const {results}=await env.DB.prepare("SELECT id,title,revision,updated_at FROM reports WHERE user_id=? ORDER BY updated_at DESC LIMIT 100").bind(uid).all();return json({reports:results})}
+  if(method==="GET"){const {results}=await env.DB.prepare("SELECT id,title,revision,updated_at FROM reports WHERE user_id=? ORDER BY updated_at DESC LIMIT 1000").bind(uid).all();return json({reports:results})}
   if(method!=="POST")return json({error:"method_not_allowed"},405);
-  const v=await body(req);if(!bounded(v.title,200)||!v.content||typeof v.content!=="object"||Array.isArray(v.content))return json({error:"invalid_request"},400);
-  const id=crypto.randomUUID();const r=await env.DB.prepare("INSERT INTO reports(id,user_id,title,content_json) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM reports WHERE user_id=?)<1000 RETURNING id,revision").bind(id,uid,v.title.trim(),JSON.stringify(v.content),uid).first();return r?json(r,201):json({error:"report_limit"},409)
+  const v=await body(req,8*1024*1024);if(!bounded(v.title,200)||!v.content||typeof v.content!=="object"||Array.isArray(v.content))return json({error:"invalid_request"},400);
+  const id=crypto.randomUUID(),store=await reportStorage(env,uid,id,v.content);if(!store)return json({error:"image_storage_not_configured"},503);
+  const packed=JSON.stringify({format:"taqariri-sync-v1",content:JSON.parse(store.data),object_key:store.key});
+  try{const r=await env.DB.prepare("INSERT INTO reports(id,user_id,title,content_json,schema_version) SELECT ?,?,?,?,2 WHERE (SELECT COUNT(*) FROM reports WHERE user_id=?)<1000 RETURNING id,revision").bind(id,uid,v.title.trim(),packed,uid).first();if(!r)await dropAsset(env,store.key);return r?json(r,201):json({error:"report_limit"},409)}catch(e){console.error("sync_reconciliation_required");throw e}
  }
  const match=path.match(/^\/api\/reports\/([^/]+)$/);if(!match||!safeId(match[1]))return json({error:"not_found"},404);const id=match[1];
- if(method==="GET"){const r=await env.DB.prepare("SELECT id,title,content_json,revision,updated_at FROM reports WHERE id=? AND user_id=?").bind(id,uid).first();return r?json({...r,content:JSON.parse(r.content_json),content_json:undefined}):json({error:"not_found"},404)}
- if(method==="PUT"){const v=await body(req);if(!bounded(v.title,200)||!v.content||typeof v.content!=="object"||Array.isArray(v.content)||!Number.isInteger(v.revision)||v.revision<1)return json({error:"invalid_request"},400);const r=await env.DB.prepare("UPDATE reports SET title=?,content_json=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND revision=? RETURNING id,revision").bind(v.title.trim(),JSON.stringify(v.content),id,uid,v.revision).first();return r?json(r):json({error:"not_found_or_conflict"},409)}
+ if(method==="GET"){const r=await env.DB.prepare("SELECT id,title,content_json,schema_version,revision,updated_at FROM reports WHERE id=? AND user_id=?").bind(id,uid).first();if(!r)return json({error:"not_found"},404);
+  const packed=JSON.parse(r.content_json);let content=packed;
+  if(r.schema_version===2){content=packed.content;if(packed.object_key){if(!env.REPORT_BUCKET||!packed.object_key.startsWith(uid+"/sync/"+id+"/"))return json({error:"storage_unavailable"},503);const o=await env.REPORT_BUCKET.get(packed.object_key);if(!o)return json({error:"storage_unavailable"},503);content=JSON.parse(await new Response(o.body).text())}}
+  return json({id:r.id,title:r.title,revision:r.revision,updated_at:r.updated_at,content});
+ }
+ if(method==="PUT"){
+  const v=await body(req,8*1024*1024);if(!bounded(v.title,200)||!v.content||typeof v.content!=="object"||Array.isArray(v.content)||!Number.isInteger(v.revision)||v.revision<1)return json({error:"invalid_request"},400);
+  const previous=await env.DB.prepare("SELECT content_json,schema_version FROM reports WHERE id=? AND user_id=? AND revision=?").bind(id,uid,v.revision).first();if(!previous)return json({error:"not_found_or_conflict"},409);
+  const store=await reportStorage(env,uid,id,v.content);if(!store)return json({error:"image_storage_not_configured"},503);
+  const packed=JSON.stringify({format:"taqariri-sync-v1",content:JSON.parse(store.data),object_key:store.key});
+  let r;try{r=await env.DB.prepare("UPDATE reports SET title=?,content_json=?,schema_version=2,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND revision=? RETURNING id,revision").bind(v.title.trim(),packed,id,uid,v.revision).first()}catch(e){console.error("sync_reconciliation_required");throw e}
+  if(!r){await dropAsset(env,store.key);return json({error:"not_found_or_conflict"},409)}
+  const old=previous.schema_version===2?JSON.parse(previous.content_json).object_key:null;if(old&&old.startsWith(uid+"/sync/"+id+"/"))await dropAsset(env,old);return json(r);
+ }
  // Avoid irreversible deletion until UI and archive policy are ready.
  return json({error:"method_not_allowed"},405,{Allow:"GET, PUT"})
 }
 
-async function api(env,req,path){if(["/api/entitlements","/api/profile","/api/templates","/api/folders","/api/reports"].includes(path)||path.startsWith("/api/reports/"))return productApi(env,req,path);if(path.startsWith("/api/auth/"))return auth(env,req,path.slice(10));if(path==="/api/checkout")return json({error:"checkout_not_enabled"},503);if(!["/api/status","/api/health","/api/plans","/api/account"].includes(path))return json({error:"not_found"},404);if(req.method!=="GET")return json({error:"method_not_allowed"},405,{Allow:"GET"});if(path==="/api/status")return json({auth_enabled:authReady(env),checkout_enabled:false});if(path==="/api/health"){const row=await env.DB.prepare("SELECT 1 AS ok").first();return json({status:row?.ok===1?"ok":"unavailable"},row?.ok===1?200:503)}if(path==="/api/account"){if(!authReady(env))return json({authenticated:false});return account(env,req)}const {results}=await env.DB.prepare("SELECT id,name,price_halalas,currency,billing_period FROM plans WHERE active=1 ORDER BY price_halalas").all();return json({plans:results,checkout_enabled:false})}
-export default {async fetch(req,env){const path=new URL(req.url).pathname;try{if(path==="/api"||path.startsWith("/api/"))return await api(env,req,path);if(!["GET","HEAD"].includes(req.method))return json({error:"method_not_allowed"},405,{Allow:"GET, HEAD"});const asset=await env.ASSETS.fetch(req);const h=new Headers(asset.headers);for(const [k,v] of Object.entries(security))h.set(k,v);return new Response(asset.body,{status:asset.status,statusText:asset.statusText,headers:h})}catch(e){if(e.message==="invalid_request")return json({error:"invalid_request"},400);console.error(JSON.stringify({event:"request_failed"}));return json({error:"service_unavailable"},503)}}};
+// Sandbox only: test key prefix checked on every call. No subscription or invoice entitlement is granted.
+const sandboxReady=e=>authReady(e)&&e.MOYASAR_TEST_ENABLED==="1"&&typeof e.MOYASAR_TEST_SECRET==="string"&&e.MOYASAR_TEST_SECRET.startsWith("sk_test_");
+async function testInvoice(env,req,path){
+ if(!sandboxReady(env))return json({error:"checkout_not_enabled"},503);
+ if(req.method!=="POST")return json({error:"method_not_allowed"},405);
+ if(req.headers.get("Origin")!==ORIGIN)return json({error:"invalid_request"},403);
+ const user=await current(env,req);if(!user)return json({error:"authentication_required"},401);
+ if(!await limit(env,req,user.user_id,"test_payment"))return json({error:"too_many_requests"},429);
+ const v=await body(req),headers={Authorization:"Basic "+btoa(env.MOYASAR_TEST_SECRET+":"),"Content-Type":"application/json"};
+ if(path==="/api/checkout"){
+  if(!["monthly","yearly"].includes(v.plan))return json({error:"invalid_request"},400);
+  const plan=await env.DB.prepare("SELECT id,price_halalas FROM plans WHERE id=? AND active=1 AND currency='SAR' AND price_halalas>=100").bind(v.plan).first();if(!plan)return json({error:"invalid_request"},400);
+  const id=crypto.randomUUID();
+  await env.DB.prepare("INSERT INTO test_payment_orders(id,user_id,plan_id,amount_halalas) VALUES(?,?,?,?)").bind(id,user.user_id,plan.id,plan.price_halalas).run();
+  const success=ORIGIN+"/saas.html?view=checkout&plan="+plan.id+"&order="+id;
+  const r=await fetch("https://api.moyasar.com/v1/invoices",{method:"POST",headers,redirect:"error",body:JSON.stringify({amount:plan.price_halalas,currency:"SAR",description:"Taqariri sandbox "+id,success_url:success,back_url:success,expired_at:new Date(Date.now()+30*60*1000).toISOString()})});
+  if(!r.ok)return json({error:"payment_provider_unavailable"},502);
+  const inv=await r.json();let url;try{url=new URL(inv.url)}catch{return json({error:"payment_provider_unavailable"},502)}
+  if(!safeId(inv.id)||inv.amount!==plan.price_halalas||inv.currency!=="SAR"||url.protocol!=="https:"||url.hostname!=="checkout.moyasar.com"||url.username||url.password)return json({error:"payment_provider_unavailable"},502);
+  await env.DB.prepare("UPDATE test_payment_orders SET provider_invoice=?,status='initiated' WHERE id=? AND user_id=?").bind(inv.id,id,user.user_id).run();
+  return json({checkout_url:url.href,order:id,test:true},201);
+ }
+ if(!safeId(v.order))return json({error:"invalid_request"},400);
+ const order=await env.DB.prepare("SELECT * FROM test_payment_orders WHERE id=? AND user_id=?").bind(v.order,user.user_id).first();if(!order?.provider_invoice)return json({error:"not_found"},404);
+ const r=await fetch("https://api.moyasar.com/v1/invoices/"+encodeURIComponent(order.provider_invoice),{headers,redirect:"error"});if(!r.ok)return json({error:"payment_provider_unavailable"},502);
+ const inv=await r.json();if(inv.id!==order.provider_invoice||inv.amount!==order.amount_halalas||inv.currency!=="SAR"||inv.description!=="Taqariri sandbox "+order.id)return json({error:"payment_mismatch"},409);
+ const status=["initiated","paid","failed","refunded","canceled","on_hold","expired","voided"].includes(inv.status)?inv.status:"unknown";
+ await env.DB.prepare("UPDATE test_payment_orders SET status=? WHERE id=? AND user_id=?").bind(status,order.id,user.user_id).run();
+ return json({status,test:true,subscription_activated:false});
+}
+async function api(env,req,path){if(path.startsWith("/api/admin/"))return adminApi(env,req,path);if(["/api/entitlements","/api/profile","/api/templates","/api/folders","/api/reports"].includes(path)||path.startsWith("/api/reports/")||path==="/api/backups"||path.startsWith("/api/backups/"))return productApi(env,req,path);if(path.startsWith("/api/auth/"))return auth(env,req,path.slice(10));if(path==="/api/checkout"||path==="/api/checkout/verify")return testInvoice(env,req,path);if(!["/api/status","/api/health","/api/plans","/api/account"].includes(path))return json({error:"not_found"},404);if(req.method!=="GET")return json({error:"method_not_allowed"},405,{Allow:"GET"});if(path==="/api/status")return json({auth_enabled:authReady(env),checkout_enabled:false,test_checkout_enabled:sandboxReady(env)});if(path==="/api/health"){const row=await env.DB.prepare("SELECT 1 AS ok").first();return json({status:row?.ok===1?"ok":"unavailable"},row?.ok===1?200:503)}if(path==="/api/account"){if(!authReady(env))return json({authenticated:false});return account(env,req)}const {results}=await env.DB.prepare("SELECT id,name,price_halalas,currency,billing_period FROM plans WHERE active=1 ORDER BY price_halalas").all();return json({plans:results,checkout_enabled:false})}
+export default {async fetch(req,env){const path=new URL(req.url).pathname;try{if(path==="/api"||path.startsWith("/api/"))return await api(env,req,path);if(!["GET","HEAD"].includes(req.method))return json({error:"method_not_allowed"},405,{Allow:"GET, HEAD"});const assetURL=new URL(req.url);if(path==="/")assetURL.pathname="/index.html";if(path==="/saas"||path==="/saas/")assetURL.pathname="/saas.html";const asset=await env.ASSETS.fetch(new Request(assetURL,req));const h=new Headers(asset.headers);for(const [k,v] of Object.entries(security))h.set(k,v);return new Response(asset.body,{status:asset.status,statusText:asset.statusText,headers:h})}catch(e){if(e.message==="invalid_request")return json({error:"invalid_request"},400);console.error(JSON.stringify({event:"request_failed"}));return json({error:"service_unavailable"},503)}}};
