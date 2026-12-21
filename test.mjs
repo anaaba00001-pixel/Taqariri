@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import worker from "./worker.mjs";
+const plans = [{id:"free",price_halalas:0},{id:"monthly",price_halalas:500},{id:"yearly",price_halalas:2500}];
+const env = {DB:{prepare(sql){return {first:async()=>({ok:1}),all:async()=>({results:plans})}}}};
+const call=(path,method="GET",e=env)=>worker.fetch(new Request("https://example.test"+path,{method}),e);
+assert.deepEqual(await (await call("/api/health")).json(),{status:"ok"});
+const r=await call("/api/plans");
+assert.equal(r.headers.get("cache-control"),"no-store");
+assert.deepEqual(await r.json(),{plans,checkout_enabled:false});
+assert.equal((await call("/api/plans","POST")).status,405);
+assert.equal((await call("/api/reports")).status,404);
+assert.equal((await call("/api/plans","GET",{})).status,503);
+console.log("6 assertions passed; mocked Worker binding.");
