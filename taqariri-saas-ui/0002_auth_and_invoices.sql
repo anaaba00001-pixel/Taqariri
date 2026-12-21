@@ -27,3 +27,8 @@ CREATE TABLE IF NOT EXISTS invoices (
  status TEXT NOT NULL CHECK(status IN ('paid','refunded','void')),issued_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS invoices_owner ON invoices(user_id,issued_at DESC);
+
+CREATE TABLE IF NOT EXISTS report_folders (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,name TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(user_id,name));
+CREATE TABLE IF NOT EXISTS report_templates (id TEXT PRIMARY KEY,user_id TEXT REFERENCES users(id) ON DELETE CASCADE,name TEXT NOT NULL,content_json TEXT NOT NULL CHECK(json_valid(content_json)),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS report_folders_owner ON report_folders(user_id);
+CREATE INDEX IF NOT EXISTS report_templates_owner ON report_templates(user_id);
