@@ -8,7 +8,9 @@ function fail(){report14('storage');note('تعذّر الحفظ التلقائي
 function persist(){
  clearTimeout(timer);if(!ready)return
  let index=docs.findIndex(x=>x.id===d.id),meta={id:d.id,title:d.title||'تقرير بلا عنوان'}
+ try{localStorage.setItem('taqariri-reports-index-v1',JSON.stringify(docs))}catch{}
  if(index<0)docs.unshift(meta);else docs[index]=meta
+ try{localStorage.setItem('taqariri-reports-index-v1',JSON.stringify(docs))}catch{}
  try{if(!db){localStorage.setItem(key+d.id,JSON.stringify(d));localStorage.setItem(key,JSON.stringify({docs,id:d.id,profiles}));return}
  let tx=db.transaction('reports','readwrite'),o=tx.objectStore('reports');o.put(d,d.id);o.put({docs,id:d.id,profiles},'list');tx.onabort=fail
  }catch{fail()}
@@ -22,7 +24,7 @@ function boot(){
 window.addEventListener('pagehide',persist);document.addEventListener('visibilitychange',()=>{if(document.hidden)persist()})
 function switchTo(x){if(!x)return;d=upgrade(x);track(true);persist();panel();render();scrollTo(0,0)}
 function loadDoc(id){if(busy||!docs.some(t=>t.id===id))return;closeMenu();persist();if(!db){try{switchTo(JSON.parse(localStorage.getItem(key+id)))}catch{fail()}return}let a=db.transaction('reports').objectStore('reports').get(id);a.onsuccess=()=>{checkpoint14(a.result);switchTo(a.result)}}
-function start(copy){if(!ready||busy)return;persist();let x=fresh();if(copy){x=JSON.parse(JSON.stringify(d));x.id=uid();x.locked=false;x.title=(d.title||'تقرير')+' (نسخة)'}else for(let k of ['school','teacher','person','principal','position','gender','role','font','size','color','calendar','hide','caps','n','proof','look','mono','multi','wm','water','digits','profile'])x[k]=d[k]??x[k];switchTo(x)}
+function start(copy){if(!ready||busy)return;persist();let x=fresh();if(copy){x=JSON.parse(JSON.stringify(d));x.id=uid();x.locked=false;x.title=(d.title||'تقرير')+' (نسخة)'}else{for(let k of ['person','principal','position','gender','role','font','size','color','calendar','hide','caps','n','proof','look','mono','multi','wm','water','digits','profile'])x[k]=d[k]??x[k];try{const p=JSON.parse(localStorage.getItem('taqariri-dashboard-v1'))?.profile||{};x.school=p.school||d.school||'';x.teacher=p.teacher||d.teacher||''}catch{x.school=d.school||'';x.teacher=d.teacher||''}}switchTo(x)}
 function resetPage(){if(!busy&&confirm('مسح كل بيانات التقرير الحالي وصوره وتواقيعه وإعادة إعداداته؟ تبقى التقارير الأخرى محفوظة.')){d={...fresh(),id:d.id};refresh();persist()}}
 function set(k,v,rebuild=false){if(d.locked)return;d[k]=v;if(k==='date')d.iso=parseDate(v,d.calendar);if(rebuild)panel();changed()}
 function opts(obj,v){return Object.entries(obj).map(([k,t])=>'<option value="'+k+'" '+(k==v?'selected':'')+'>'+esc(t)+'</option>').join('')}
@@ -1916,4 +1918,3 @@ function recover14(){
 }
 
 boot();init14()
-const createReportWithProfile=start;start=function(copy){if(copy)return createReportWithProfile(copy);try{const p=JSON.parse(localStorage.getItem('taqariri-dashboard-v1'))?.profile;if(p&&!d.locked){const old={school:d.school,teacher:d.teacher};d.school=p.school||d.school;d.teacher=p.teacher||d.teacher;createReportWithProfile(false);d.school=old.school;d.teacher=old.teacher;persist();return}}catch{}createReportWithProfile(false)}
