@@ -15,7 +15,7 @@ async function sendLink(env,email,purpose){const t=random(),expires=now()+1800;a
 async function takeToken(env,token,purpose){if(!tokenOK(token))return null;return env.DB.prepare("UPDATE auth_tokens SET consumed_at=? WHERE token_hash=? AND purpose=? AND consumed_at IS NULL AND expires_at>? RETURNING email").bind(now(),await sha(token),purpose,now()).first()}
 async function newSession(env,user){const t=random(),stamp=now();await env.DB.prepare("DELETE FROM auth_sessions WHERE expires_at < ?").bind(stamp).run();await env.DB.prepare("INSERT INTO auth_sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)").bind(await sha(t),user,stamp+7*DAY,stamp).run();return cookie(t,7*DAY)}
 async function current(env,req){const t=sessionToken(req);if(!tokenOK(t))return null;return env.DB.prepare("SELECT c.user_id,c.email,c.display_name FROM auth_sessions s JOIN auth_credentials c ON c.user_id=s.user_id WHERE s.token_hash=? AND s.expires_at>?").bind(await sha(t),now()).first()}
-async function account(env,req){const user=await current(env,req);if(!user)return json({authenticated:false});const active=await activePlan(env,user.user_id);const {results:invoices}=await env.DB.prepare("SELECT number,issued_at,amount_halalas,status FROM invoices WHERE user_id=? ORDER BY issued_at DESC LIMIT 100").bind(user.user_id).all();return json({authenticated:true,user:{id:user.user_id,name:user.display_name,email:user.email},admin:await isAdmin(env,user.user_id),subscription:active||{name:"الباقة المجانية",status:"free",ends_at:null},invoices})}
+async function account(env,req){const user=await current(env,req);if(!user)return json({authenticated:false});const active=await activePlan(env,user.user_id);const {results:invoices}=await env.DB.prepare("SELECT number,issued_at,amount_halalas,status FROM invoices WHERE user_id=? ORDER BY issued_at DESC LIMIT 100").bind(user.user_id).all();const {results:test_receipts}=await env.DB.prepare("SELECT number,order_id,plan_id,amount_halalas,currency,status,starts_at,ends_at,issued_at,refunded_at FROM sandbox_receipts WHERE user_id=? ORDER BY issued_at DESC LIMIT 100").bind(user.user_id).all();return json({authenticated:true,user:{id:user.user_id,name:user.display_name,email:user.email},admin:await isAdmin(env,user.user_id),subscription:active||{name:"الباقة المجانية",status:"free",ends_at:null},invoices,test_receipts})}
 async function auth(env,req,action){if(!["signup","forgot","complete","login","reset","logout"].includes(action))return json({error:"not_found"},404);if(req.method!=="POST")return json({error:"method_not_allowed"},405,{Allow:"POST"});if(req.headers.get("Origin")!==ORIGIN)return json({error:"invalid_request"},403);if(!authReady(env))return json({error:"auth_not_configured"},503);const v=await body(req),email=emailOf(v.email);if(action==="logout"){const t=sessionToken(req);if(tokenOK(t))await env.DB.prepare("DELETE FROM auth_sessions WHERE token_hash=?").bind(await sha(t)).run();return json({ok:true},200,{"Set-Cookie":cookie("",0)})}
  if(["signup","forgot","login"].includes(action)&&!okEmail(email))return json({error:"invalid_request"},400);
  if(!await limit(env,req,email||"token",action))return json({error:"too_many_requests"},429);
@@ -29,8 +29,10 @@ async function auth(env,req,action){if(!["signup","forgot","complete","login","r
 }
 async function isAdmin(env,uid){return !!(await env.DB.prepare("SELECT user_id FROM platform_admins WHERE user_id=?").bind(uid).first())}
 async function activePlan(env,uid){
- const p=await env.DB.prepare("SELECT p.id,p.name,s.status,s.ends_at FROM subscriptions s JOIN plans p ON p.id=s.plan_id WHERE s.user_id=? AND s.status='active' AND p.active=1 AND p.price_halalas>0 AND datetime(s.ends_at)>CURRENT_TIMESTAMP ORDER BY datetime(s.ends_at) DESC LIMIT 1").bind(uid).first();
+ const p=await env.DB.prepare("SELECT p.id,p.name,s.status,s.ends_at FROM subscriptions s JOIN plans p ON p.id=s.plan_id WHERE s.user_id=? AND s.status='active' AND p.active=1 AND p.price_halalas>0 AND (s.starts_at IS NULL OR datetime(s.starts_at)<=CURRENT_TIMESTAMP) AND datetime(s.ends_at)>CURRENT_TIMESTAMP ORDER BY datetime(s.ends_at) DESC LIMIT 1").bind(uid).first();
  if(p)return {...p,source:"paid"};
+ if(sandboxReady(env)&&env.TEST_ENTITLEMENTS_ENABLED==="1"){const t=await env.DB.prepare("SELECT p.id,p.name,r.ends_at FROM sandbox_receipts r JOIN plans p ON p.id=r.plan_id WHERE r.user_id=? AND r.status='paid' AND p.active=1 AND datetime(r.starts_at)<=CURRENT_TIMESTAMP AND datetime(r.ends_at)>CURRENT_TIMESTAMP ORDER BY datetime(r.ends_at) DESC LIMIT 1").bind(uid).first();if(t)return {...t,status:"active",source:"sandbox"}}
+
  if(env.ADMIN_TRIALS_ENABLED==="1"){const t=await env.DB.prepare("SELECT p.id,p.name,t.ends_at FROM admin_trials t JOIN plans p ON p.id=t.plan_id WHERE t.user_id=? AND p.active=1 AND datetime(t.ends_at)>CURRENT_TIMESTAMP").bind(uid).first();if(t)return {...t,status:"active",source:"trial"}}
  return null;
 }
@@ -53,7 +55,7 @@ async function backups(env,req,path,uid){
   const reserved=await env.DB.prepare("INSERT INTO report_backups(id,user_id,title,object_key,byte_size,status) SELECT ?,?,?,?,?,'pending' WHERE (SELECT COUNT(*) FROM report_backups WHERE user_id=?)<100 RETURNING id").bind(id,uid,v.title.trim(),key,bytes,uid).first();
   if(!reserved)return json({error:"backup_limit"},409);
   try{await env.REPORT_BUCKET.put(key,payload,{httpMetadata:{contentType:"application/json"}});await env.DB.prepare("UPDATE report_backups SET status='ready' WHERE id=? AND user_id=?").bind(id,uid).run()}
-  catch{try{await env.REPORT_BUCKET.delete(key);await env.DB.prepare("DELETE FROM report_backups WHERE id=? AND user_id=? AND status='pending'").bind(id,uid).run()}catch{}return json({error:"storage_unavailable"},503)}
+  catch{console.error("backup_reconciliation_required");return json({error:"storage_unavailable"},503)}
   return json({id},201);
  }
  const m=path.match(/^\/api\/backups\/([^/]+)$/);
@@ -77,6 +79,40 @@ async function adminApi(env,req,path){
   const q=new URL(req.url).searchParams,offset=Number(q.get("offset")||0);if(!Number.isInteger(offset)||offset<0||offset>100000)return json({error:"invalid_request"},400);
   const {results}=await env.DB.prepare("SELECT u.id,u.email,c.display_name,u.created_at,(SELECT p.name FROM subscriptions s JOIN plans p ON p.id=s.plan_id WHERE s.user_id=u.id AND s.status='active' AND datetime(s.ends_at)>CURRENT_TIMESTAMP ORDER BY datetime(s.ends_at) DESC LIMIT 1) AS paid_plan,(SELECT MAX(s.ends_at) FROM subscriptions s WHERE s.user_id=u.id AND s.status='active' AND datetime(s.ends_at)>CURRENT_TIMESTAMP) AS paid_until,t.plan_id AS trial_plan,t.ends_at AS trial_until FROM users u LEFT JOIN auth_credentials c ON c.user_id=u.id LEFT JOIN admin_trials t ON t.user_id=u.id ORDER BY u.created_at DESC,u.id LIMIT 50 OFFSET ?").bind(offset).all();
   return json({users:results,offset});
+ }
+ if(path==="/api/admin/billing"&&req.method==="GET"){
+  const {results:invoices}=await env.DB.prepare("SELECT i.number,i.amount_halalas,i.status,i.issued_at,u.email FROM invoices i JOIN users u ON u.id=i.user_id ORDER BY i.issued_at DESC LIMIT 100").all();
+  const {results:tests}=await env.DB.prepare("SELECT r.number,r.order_id,r.plan_id,r.amount_halalas,r.status,r.issued_at,r.ends_at,u.email FROM sandbox_receipts r JOIN users u ON u.id=r.user_id ORDER BY r.issued_at DESC LIMIT 100").all();
+  return json({invoices,tests,test_refund_enabled:sandboxReady(env)&&env.TEST_ENTITLEMENTS_ENABLED==="1"});
+ }
+ if(path==="/api/admin/test-refund"&&req.method==="POST"){
+  if(req.headers.get("Origin")!==ORIGIN)return json({error:"invalid_request"},403);
+  if(!sandboxReady(env)||env.TEST_ENTITLEMENTS_ENABLED!=="1")return json({error:"checkout_not_enabled"},503);
+  const v=await body(req);if(!safeId(v.order)||v.confirm!==true)return json({error:"invalid_request"},400);
+  const order=await env.DB.prepare("SELECT o.*,r.provider_payment,r.status AS receipt_status FROM test_payment_orders o JOIN sandbox_receipts r ON r.order_id=o.id WHERE o.id=?").bind(v.order).first();
+  if(!order)return json({error:"not_found"},404);
+  if(order.receipt_status==="refunded")return json({status:"refunded",test:true});
+  if(order.receipt_status!=="paid")return json({error:"refund_review_required"},409);
+  const inv=await providerInvoice(env,order);if(!inv)return json({error:"payment_mismatch"},409);
+  const p=matchingPayment(inv,order,order.provider_payment);if(!p)return json({error:"payment_mismatch"},409);
+  if(p.refunded===order.amount_halalas){await recordRefund(env,order);return json({status:"refunded",test:true})}
+  if(p.refunded!==0||!["paid","captured"].includes(p.status))return json({error:"refund_review_required"},409);
+  // One durable attempt before external side effect. Ambiguous failures must be reconciled via GET, never double submitted.
+  const reserved=await env.DB.prepare("UPDATE sandbox_receipts SET status='refund_pending' WHERE order_id=? AND status='paid' RETURNING order_id").bind(order.id).first();
+  if(!reserved)return json({error:"refund_review_required"},409);
+  await env.DB.prepare("INSERT INTO sandbox_refund_attempts(order_id,actor_id) VALUES(?,?)").bind(order.id,user.user_id).run();
+  const r=await fetch("https://api.moyasar.com/v1/payments/"+encodeURIComponent(order.provider_payment)+"/refund",{method:"POST",headers:providerHeaders(env),redirect:"error",body:JSON.stringify({amount:order.amount_halalas})});
+  if(!r.ok)return json({error:"refund_review_required"},409);
+  const result=await r.json();
+  if(result.id!==order.provider_payment||result.invoice_id!==order.provider_invoice||result.amount!==order.amount_halalas||result.currency!=="SAR"||result.refunded!==order.amount_halalas||result.status!=="refunded")return json({error:"refund_review_required"},409);
+  await recordRefund(env,order);return json({status:"refunded",test:true});
+ }
+ if(path==="/api/admin/test-reconcile"&&req.method==="POST"){
+  if(req.headers.get("Origin")!==ORIGIN)return json({error:"invalid_request"},403);
+  if(!sandboxReady(env)||env.TEST_ENTITLEMENTS_ENABLED!=="1")return json({error:"checkout_not_enabled"},503);
+  const v=await body(req);if(!safeId(v.order))return json({error:"invalid_request"},400);
+  const order=await env.DB.prepare("SELECT * FROM test_payment_orders WHERE id=?").bind(v.order).first();if(!order)return json({error:"not_found"},404);
+  return reconcileTest(env,order);
  }
  if(path==="/api/admin/audit"&&req.method==="GET"){const {results}=await env.DB.prepare("SELECT action,actor_id,target_id,detail,created_at FROM admin_audit ORDER BY created_at DESC,id DESC LIMIT 50").all();return json({events:results})}
  if(path==="/api/admin/trial"&&req.method==="POST"){
@@ -154,8 +190,43 @@ async function productApi(env,req,path){
  return json({error:"method_not_allowed"},405,{Allow:"GET, PUT"})
 }
 
-// Sandbox only: test key prefix checked on every call. No subscription or invoice entitlement is granted.
+// Sandbox only; separate test receipts and opt-in sandbox entitlements. No real invoices or paid entitlements.
 const sandboxReady=e=>authReady(e)&&e.MOYASAR_TEST_ENABLED==="1"&&typeof e.MOYASAR_TEST_SECRET==="string"&&e.MOYASAR_TEST_SECRET.startsWith("sk_test_");
+const providerHeaders=e=>({Authorization:"Basic "+btoa(e.MOYASAR_TEST_SECRET+":"),"Content-Type":"application/json"});
+async function providerInvoice(env,order){
+ if(!safeId(order.provider_invoice))return null;
+ const r=await fetch("https://api.moyasar.com/v1/invoices/"+encodeURIComponent(order.provider_invoice),{headers:providerHeaders(env),redirect:"error"});if(!r.ok)return null;
+ const inv=await r.json();return inv.id===order.provider_invoice&&inv.amount===order.amount_halalas&&inv.currency==="SAR"&&inv.description==="Taqariri sandbox "+order.id?inv:null;
+}
+function matchingPayment(inv,order,id){
+ const p=(Array.isArray(inv.payments)?inv.payments:[]).filter(p=>safeId(p.id)&&(!id||p.id===id)&&p.invoice_id===inv.id&&p.currency==="SAR"&&p.amount===order.amount_halalas&&Number.isInteger(p.refunded)&&p.refunded>=0&&p.refunded<=order.amount_halalas&&["paid","captured","refunded"].includes(p.status)&&(p.status!=="captured"||p.captured===order.amount_halalas));
+ return p.length===1?p[0]:null;
+}
+async function recordRefund(env,order){
+ await env.DB.batch([env.DB.prepare("UPDATE sandbox_receipts SET status='refunded',refunded_at=COALESCE(refunded_at,CURRENT_TIMESTAMP) WHERE order_id=? AND user_id=?").bind(order.id,order.user_id),env.DB.prepare("UPDATE test_payment_orders SET status='refunded' WHERE id=? AND user_id=?").bind(order.id,order.user_id)]);
+}
+async function reconcileTest(env,order){
+ const inv=await providerInvoice(env,order);if(!inv)return json({error:"payment_mismatch"},409);
+ const status=["initiated","paid","failed","refunded","canceled","on_hold","expired","voided"].includes(inv.status)?inv.status:"unknown";
+ let receipt=await env.DB.prepare("SELECT * FROM sandbox_receipts WHERE order_id=? AND user_id=?").bind(order.id,order.user_id).first();
+ if(!receipt&&env.TEST_ENTITLEMENTS_ENABLED==="1"&&status==="paid"){
+  const p=matchingPayment(inv,order);
+  if(!p||p.refunded!==0||!["paid","captured"].includes(p.status))return json({error:"payment_mismatch"},409);
+  // Serialize renewal and receipt in one INSERT; duplicate verification cannot extend again.
+  const duration=order.plan_id==="yearly"?"+365 days":"+30 days";
+  await env.DB.prepare("INSERT OR IGNORE INTO sandbox_receipts(order_id,user_id,provider_payment,plan_id,number,amount_halalas,currency,status,starts_at,ends_at) SELECT ?,?,?,?,?,?,'SAR','paid',base,datetime(base,?) FROM (SELECT MAX(CURRENT_TIMESTAMP,COALESCE((SELECT MAX(ends_at) FROM sandbox_receipts WHERE user_id=? AND status='paid'),CURRENT_TIMESTAMP)) AS base)").bind(order.id,order.user_id,p.id,order.plan_id,"TEST-"+order.id,order.amount_halalas,duration,order.user_id).run();
+  receipt=await env.DB.prepare("SELECT * FROM sandbox_receipts WHERE order_id=? AND user_id=?").bind(order.id,order.user_id).first();
+  if(!receipt)return json({error:"payment_mismatch"},409);
+ }
+ if(receipt&&receipt.status!=="refunded"){
+  const p=matchingPayment(inv,order,receipt.provider_payment);
+  if(p&&p.refunded===order.amount_halalas){await recordRefund(env,order);receipt.status="refunded"}
+  else if(!p||p.refunded>0||status!=="paid"){await env.DB.prepare("UPDATE sandbox_receipts SET status='review' WHERE order_id=? AND status='paid'").bind(order.id).run();if(receipt.status==="paid")receipt.status="review"}
+ }
+ const effective=receipt?.status==="refunded"?"refunded":status;
+ await env.DB.prepare("UPDATE test_payment_orders SET status=? WHERE id=? AND user_id=? AND status<>'refunded'").bind(effective,order.id,order.user_id).run();
+ return json({status:effective,test:true,subscription_activated:false,sandbox_entitlement:receipt?.status==="paid",receipt:receipt?{number:receipt.number,status:receipt.status,starts_at:receipt.starts_at,ends_at:receipt.ends_at}:null});
+}
 async function testInvoice(env,req,path){
  if(!sandboxReady(env))return json({error:"checkout_not_enabled"},503);
  if(req.method!=="POST")return json({error:"method_not_allowed"},405);
@@ -178,11 +249,7 @@ async function testInvoice(env,req,path){
  }
  if(!safeId(v.order))return json({error:"invalid_request"},400);
  const order=await env.DB.prepare("SELECT * FROM test_payment_orders WHERE id=? AND user_id=?").bind(v.order,user.user_id).first();if(!order?.provider_invoice)return json({error:"not_found"},404);
- const r=await fetch("https://api.moyasar.com/v1/invoices/"+encodeURIComponent(order.provider_invoice),{headers,redirect:"error"});if(!r.ok)return json({error:"payment_provider_unavailable"},502);
- const inv=await r.json();if(inv.id!==order.provider_invoice||inv.amount!==order.amount_halalas||inv.currency!=="SAR"||inv.description!=="Taqariri sandbox "+order.id)return json({error:"payment_mismatch"},409);
- const status=["initiated","paid","failed","refunded","canceled","on_hold","expired","voided"].includes(inv.status)?inv.status:"unknown";
- await env.DB.prepare("UPDATE test_payment_orders SET status=? WHERE id=? AND user_id=?").bind(status,order.id,user.user_id).run();
- return json({status,test:true,subscription_activated:false});
+ return reconcileTest(env,order);
 }
 async function api(env,req,path){if(path.startsWith("/api/admin/"))return adminApi(env,req,path);if(["/api/entitlements","/api/profile","/api/templates","/api/folders","/api/reports"].includes(path)||path.startsWith("/api/reports/")||path==="/api/backups"||path.startsWith("/api/backups/"))return productApi(env,req,path);if(path.startsWith("/api/auth/"))return auth(env,req,path.slice(10));if(path==="/api/checkout"||path==="/api/checkout/verify")return testInvoice(env,req,path);if(!["/api/status","/api/health","/api/plans","/api/account"].includes(path))return json({error:"not_found"},404);if(req.method!=="GET")return json({error:"method_not_allowed"},405,{Allow:"GET"});if(path==="/api/status")return json({auth_enabled:authReady(env),checkout_enabled:false,test_checkout_enabled:sandboxReady(env)});if(path==="/api/health"){const row=await env.DB.prepare("SELECT 1 AS ok").first();return json({status:row?.ok===1?"ok":"unavailable"},row?.ok===1?200:503)}if(path==="/api/account"){if(!authReady(env))return json({authenticated:false});return account(env,req)}const {results}=await env.DB.prepare("SELECT id,name,price_halalas,currency,billing_period FROM plans WHERE active=1 ORDER BY price_halalas").all();return json({plans:results,checkout_enabled:false})}
 export default {async fetch(req,env){const path=new URL(req.url).pathname;try{if(path==="/api"||path.startsWith("/api/"))return await api(env,req,path);if(!["GET","HEAD"].includes(req.method))return json({error:"method_not_allowed"},405,{Allow:"GET, HEAD"});const assetURL=new URL(req.url);if(path==="/")assetURL.pathname="/index.html";if(path==="/saas"||path==="/saas/")assetURL.pathname="/saas.html";const asset=await env.ASSETS.fetch(new Request(assetURL,req));const h=new Headers(asset.headers);for(const [k,v] of Object.entries(security))h.set(k,v);return new Response(asset.body,{status:asset.status,statusText:asset.statusText,headers:h})}catch(e){if(e.message==="invalid_request")return json({error:"invalid_request"},400);console.error(JSON.stringify({event:"request_failed"}));return json({error:"service_unavailable"},503)}}};

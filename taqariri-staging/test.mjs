@@ -8,6 +8,7 @@ db.exec(fs.readFileSync('taqariri-staging/migrations/0002_auth_and_invoices.sql'
 db.exec(fs.readFileSync('taqariri-staging/migrations/0003_product.sql','utf8'));
 db.exec(fs.readFileSync('taqariri-staging/migrations/0004_backups.sql','utf8'));
 db.exec(fs.readFileSync('taqariri-staging/migrations/0005_admin_and_sync.sql','utf8'));
+db.exec(fs.readFileSync('taqariri-staging/migrations/0006_sandbox_billing.sql','utf8'));
 const DB={prepare(sql){const make=(args=[])=>({bind(...a){return make(a)},async first(){return db.prepare(sql).get(...args)},async all(){return {results:db.prepare(sql).all(...args)}},async run(){return db.prepare(sql).run(...args)}});return make()},async batch(stmts){db.exec('BEGIN');try{for(const s of stmts)await s.run();db.exec('COMMIT')}catch(e){db.exec('ROLLBACK');throw e}}};
 const env={DB};const origin='https://taqariri-staging.anaaba00001.workers.dev';
 let mail;
@@ -131,3 +132,60 @@ assert.equal(await (await req('/')).text(),"/index.html");
 assert.equal(await (await req('/saas?view=admin')).text(),"/saas.html");
 assert.equal(await (await req('/saas.html?view=admin')).text(),"/saas.html");
 console.log("PASS: explicit static asset routing for root and dashboard");
+env.TEST_ENTITLEMENTS_ENABLED="1";
+db.prepare("UPDATE subscriptions SET ends_at='2000-01-01' WHERE user_id=?").run(firstUser);
+db.exec("DELETE FROM auth_rate_limits");
+const paymentId=crypto.randomUUID();
+invoice={...invoice,id:providerId,amount:500,status:"paid",payments:[{id:paymentId,invoice_id:providerId,status:"paid",currency:"SAR",amount:500,refunded:0}]};
+const invs=new Map([[providerId,invoice]]);
+let refundCount=0,failRefund=false;
+globalThis.fetch=async(url,opts)=>{
+ assert.equal(opts.headers.Authorization,"Basic "+btoa("sk_test_mock:"));
+ if(url.endsWith("/refund")){refundCount++;const pid=url.split("/").at(-2);const inv=[...invs.values()].find(i=>i.payments.some(p=>p.id===pid));if(failRefund)return new Response("unavailable",{status:503});const p=inv.payments.find(p=>p.id===pid);p.refunded=p.amount;p.status="refunded";inv.status="refunded";return Response.json(p)}
+ if(opts.method==="POST"){const v=JSON.parse(opts.body),id=crypto.randomUUID(),p=crypto.randomUUID();const i={id,amount:v.amount,currency:"SAR",description:v.description,status:"paid",url:"https://checkout.moyasar.com/invoices/"+id,payments:[{id:p,invoice_id:id,status:"paid",currency:"SAR",amount:v.amount,refunded:0}]};invs.set(id,i);return Response.json(i,{status:201})}
+ const i=invs.get(url.split("/").at(-1));return i?Response.json(i):new Response("",{status:404})
+};
+let v=await call("/api/checkout/verify","POST",{order},ca);assert.equal(v.status,200);let vr=await v.json();assert.equal(vr.sandbox_entitlement,true);assert.equal(vr.subscription_activated,false);
+const end=vr.receipt.ends_at;v=await call("/api/checkout/verify","POST",{order},ca);assert.equal((await v.json()).receipt.ends_at,end);
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sandbox_receipts").get().n,1);
+assert.equal((await (await call("/api/entitlements","GET",null,ca)).json()).source,"sandbox");
+assert.equal((await (await call("/api/account","GET",null,cb)).json()).test_receipts.length,0);
+const newOrder=(await (await call("/api/checkout","POST",{plan:"yearly"},ca)).json()).order;
+v=await call("/api/checkout/verify","POST",{order:newOrder},ca);assert.equal(v.status,200);
+assert.equal((await v.json()).receipt.starts_at,end);
+assert.equal((await call("/api/admin/test-refund","POST",{order,confirm:true},cb)).status,403);
+assert.equal((await call("/api/admin/test-refund","POST",{order,confirm:true},ca,"https://evil.example")).status,403);
+assert.equal((await call("/api/admin/test-refund","POST",{order},ca)).status,400);
+assert.equal((await call("/api/admin/test-refund","POST",{order,confirm:true},ca)).status,200);
+assert.equal(refundCount,1);
+assert.equal((await call("/api/admin/test-refund","POST",{order,confirm:true},ca)).status,200);assert.equal(refundCount,1);
+assert.equal((await (await call("/api/entitlements","GET",null,ca)).json()).source,"free"); // later renewal starts in the future
+db.exec("DELETE FROM auth_rate_limits");
+assert.equal((await (await call("/api/checkout/verify","POST",{order},ca)).json()).receipt.status,"refunded");
+failRefund=true;
+assert.equal((await call("/api/admin/test-refund","POST",{order:newOrder,confirm:true},ca)).status,409);
+assert.equal((await call("/api/admin/test-refund","POST",{order:newOrder,confirm:true},ca)).status,409);
+assert.equal(refundCount,2); // ambiguous provider result not retried
+const future=db.prepare("SELECT provider_invoice FROM test_payment_orders WHERE id=?").get(newOrder).provider_invoice;
+invs.get(future).payments[0].status="refunded";invs.get(future).payments[0].refunded=2500;invs.get(future).status="refunded";
+assert.equal((await (await call("/api/admin/test-reconcile","POST",{order:newOrder},ca)).json()).receipt.status,"refunded");
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM invoices").get().n,0);
+assert.equal((await (await call("/api/admin/billing","GET",null,ca)).json()).tests.length,2);
+console.log("PASS: sandbox paid receipt, duplicate verification, renewal scheduling, owner isolation, separate real billing, full refund, ambiguous refund reconciliation");
+
+db.prepare("INSERT INTO admin_trials(user_id,plan_id,ends_at,assigned_by) VALUES(?,?,?,?)").run(firstUser,"monthly","2099-01-01",secondUser);
+const imageSnapshot={title:"Synthetic",images:Array.from({length:6},(_,i)=>({src:i===0?"data:image/png;base64,AAAA":"",caption:"test",fit:false})),marks:["","","",""]};
+const backupR=await call("/api/backups","POST",{title:"Synthetic",content:imageSnapshot},ca);assert.equal(backupR.status,201);const backupId=(await backupR.json()).id;
+assert.deepEqual(await (await call("/api/backups/"+backupId,"GET",null,ca)).json(),imageSnapshot);
+assert.equal((await call("/api/backups/"+backupId,"GET",null,cb)).status,403);
+const headers=await call("/api/account","GET",null,ca);
+assert.equal(headers.headers.get("Cache-Control"),"no-store");assert.match(headers.headers.get("Content-Security-Policy"),/frame-ancestors 'none'/);
+console.log("PASS: synthetic image backup roundtrip, entitlement and user access, private response headers");
+const os=await import('node:os'),path=await import('node:path');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),"taqariri-restore-")),file=path.join(dir,"backup.sqlite");
+db.exec("VACUUM INTO '"+file.replaceAll("'","''")+"'");
+const restored=new DatabaseSync(file);
+assert.equal(restored.prepare("PRAGMA integrity_check").get().integrity_check,"ok");
+for(const t of ["users","reports","sandbox_receipts","report_backups","admin_audit"]){assert.equal(restored.prepare("SELECT COUNT(*) AS n FROM "+t).get().n,db.prepare("SELECT COUNT(*) AS n FROM "+t).get().n)}
+restored.close();fs.rmSync(dir,{recursive:true,force:true});
+console.log("PASS: local test D1-equivalent SQLite backup restored, integrity check and row counts");
