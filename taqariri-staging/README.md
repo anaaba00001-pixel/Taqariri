@@ -1,0 +1,12 @@
+# Taqariri phase 2 — staging checkpoint (2026-12-22, Riyadh)
+- Staging dashboard: https://taqariri-staging.anaaba00001.workers.dev/saas?view=dashboard
+- Separate Worker taqariri-staging and D1 taqariri-staging-db. Production unchanged.
+- Synthetic plan data only, 0/5/25 SAR. No real user data copied; do not enter personal data.
+- Public preview marked noindex (not an access-control mechanism).
+- Signup/login and checkout disabled in deployed staging; no email or payment credentials set.
+- Fixed editor autofill, dashboard links and archive, three content presets, local folder assignment and local trash backup (restore UI not implemented).
+- Added authenticated D1 profiles, folders, templates, entitlements, and text report APIs with owner checks, revision checks, and an explicit cloud storage feature gate. Cloud report editing/synchronization is not integrated into the editor; image storage in R2 remains pending.
+- Applied migrations/0003_product.sql in staging. Deployment: 33477f0a005d4e4aa985cc7c88f6ba41.
+- Local server tests: node test.mjs (requires Node with node:sqlite). Passed using mock database/email. Live staging browser confirmed profile autofill, template, archive, and re-opening report with synthetic data.
+- GitHub write blocked by integration HTTP 403; this archive is a checkpoint, not a merged PR.
+- Next: configure Resend securely, test actual auth flows, implement cloud/editor and R2 integration, restore UI, test permissions and payment sandbox. Do not activate real payments or use real student data before approval and review.

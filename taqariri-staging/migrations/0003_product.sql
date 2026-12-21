@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS report_folders (id TEXT PRIMARY KEY NOT NULL,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,name TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(user_id,name));
+CREATE TABLE IF NOT EXISTS report_templates (id TEXT PRIMARY KEY NOT NULL,user_id TEXT REFERENCES users(id) ON DELETE CASCADE,name TEXT NOT NULL,content_json TEXT NOT NULL CHECK(json_valid(content_json)),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS report_folders_owner ON report_folders(user_id);
+CREATE INDEX IF NOT EXISTS report_templates_owner ON report_templates(user_id);
+INSERT OR IGNORE INTO report_templates(id,name,content_json) VALUES ('visit','تقرير زيارة صفية','{"title":"تقرير زيارة صفية","goal":"متابعة أداء الدرس وتوثيق الملاحظات"}'),('activity','تقرير نشاط مدرسي','{"title":"تقرير نشاط مدرسي","goal":"توثيق تنفيذ النشاط وتحقيق أهدافه"}'),('followup','تقرير متابعة طالب','{"title":"تقرير متابعة طالب","goal":"متابعة التقدم وتحديد خطوات الدعم"}');
