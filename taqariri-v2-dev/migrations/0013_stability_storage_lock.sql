@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS storage_locks(
+ user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ token TEXT NOT NULL,
+ expires_at INTEGER NOT NULL
+);

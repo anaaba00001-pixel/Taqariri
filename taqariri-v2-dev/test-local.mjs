@@ -8,7 +8,7 @@ const key="school-editor-v3-main",doc={id:"test1",title:"اختبار",images:[{
 localStorage.setItem(key,JSON.stringify({docs:[{id:doc.id,title:doc.title}],id:doc.id,profiles:[]}));
 localStorage.setItem(key+doc.id,JSON.stringify(doc));
 const context=vm.createContext({localStorage});
-vm.runInContext(source.slice(source.indexOf('const localDbName='),source.indexOf('function dashboard(){'))+';this.functions={moveToTrash,readTrash,restoreTrash,readLocalDoc}',context);
+vm.runInContext(source.slice(source.indexOf('let localDbName='),source.indexOf('async function dashboard(){'))+';this.functions={moveToTrash,readTrash,restoreTrash,readLocalDoc}',context);
 const f=context.functions;
 await f.moveToTrash(doc.id,"local");
 assert.equal(JSON.parse(localStorage.getItem(key)).docs.length,0);
