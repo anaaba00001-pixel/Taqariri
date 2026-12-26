@@ -1,0 +1,77 @@
+{
+  "source": "taqariri-staging-db",
+  "bookmark": "0000000a-00000000-0000514a-deb887947df7b2e6ac9dcffab2d7647a",
+  "counts": {
+    "admin_audit": 0,
+    "admin_trials": 0,
+    "auth_credentials": 0,
+    "auth_rate_limits": 0,
+    "auth_sessions": 0,
+    "auth_tokens": 0,
+    "invoices": 0,
+    "payment_events": 0,
+    "plans": 3,
+    "platform_admins": 0,
+    "profiles": 0,
+    "report_backups": 0,
+    "report_folders": 0,
+    "report_images": 0,
+    "report_templates": 3,
+    "reports": 0,
+    "sandbox_receipts": 0,
+    "sandbox_refund_attempts": 0,
+    "subscriptions": 0,
+    "test_payment_orders": 0,
+    "users": 0
+  },
+  "plans": [
+    {
+      "id": "free",
+      "name": "مجانية",
+      "price_halalas": 0,
+      "currency": "SAR",
+      "billing_period": "none",
+      "active": 1
+    },
+    {
+      "id": "monthly",
+      "name": "شهرية",
+      "price_halalas": 500,
+      "currency": "SAR",
+      "billing_period": "month",
+      "active": 1
+    },
+    {
+      "id": "yearly",
+      "name": "سنوية",
+      "price_halalas": 2500,
+      "currency": "SAR",
+      "billing_period": "year",
+      "active": 1
+    }
+  ],
+  "report_templates": [
+    {
+      "id": "activity",
+      "user_id": null,
+      "name": "تقرير نشاط مدرسي",
+      "content_json": "{\"title\":\"تقرير نشاط مدرسي\",\"goal\":\"توثيق تنفيذ النشاط وتحقيق أهدافه\"}",
+      "created_at": "2026-12-21 22:11:10"
+    },
+    {
+      "id": "followup",
+      "user_id": null,
+      "name": "تقرير متابعة طالب",
+      "content_json": "{\"title\":\"تقرير متابعة طالب\",\"goal\":\"متابعة التقدم وتحديد خطوات الدعم\"}",
+      "created_at": "2026-12-21 22:11:10"
+    },
+    {
+      "id": "visit",
+      "user_id": null,
+      "name": "تقرير زيارة صفية",
+      "content_json": "{\"title\":\"تقرير زيارة صفية\",\"goal\":\"متابعة أداء الدرس وتوثيق الملاحظات\"}",
+      "created_at": "2026-12-21 22:11:10"
+    }
+  ],
+  "note": "All other application tables verified empty. SQL export polling failed; reconstruct using original migrations plus exact seed rows."
+}
