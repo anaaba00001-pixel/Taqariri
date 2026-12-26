@@ -264,7 +264,7 @@ async function productApi(env,req,path){
   }
   if(path==="/api/templates"&&method==="GET"){const {results}=await env.DB.prepare("SELECT id,name,content_json FROM report_templates WHERE user_id IS NULL OR user_id=? ORDER BY name LIMIT 100").bind(uid).all();return json({templates:results.map(x=>({id:x.id,name:x.name,content:JSON.parse(x.content_json)}))})}
  const access=await entitlementV2(env,user);if(!access.cloud_reports)return json({error:"cloud_reports_not_enabled"},403);
- if(path==="/api/backups"||path.startsWith("/api/backups/"))return backups(env,req,path,uid);
+  if(path==="/api/backups"||path.startsWith("/api/backups/")){if(!access.cloud_backups)return json({error:"cloud_backups_not_enabled"},403);return backups(env,req,path,uid);}
  if(path==="/api/folders"){
   if(method==="GET"){const {results}=await env.DB.prepare("SELECT id,name FROM report_folders WHERE user_id=? ORDER BY name LIMIT 100").bind(uid).all();return json({folders:results})}
   if(method!=="POST")return json({error:"method_not_allowed"},405);
@@ -275,6 +275,7 @@ async function productApi(env,req,path){
   if(method==="GET"){const {results}=await env.DB.prepare("SELECT id,title,revision,updated_at FROM reports WHERE user_id=? ORDER BY updated_at DESC LIMIT 1000").bind(uid).all();return json({reports:results})}
   if(method!=="POST")return json({error:"method_not_allowed"},405);
   const v=await body(req,8*1024*1024);if(!bounded(v.title,200)||!v.content||typeof v.content!=="object"||Array.isArray(v.content))return json({error:"invalid_request"},400);
+  if(JSON.stringify(v.content).includes("data:image/")&&!access.cloud_images)return json({error:"cloud_images_not_enabled"},403);
   const id=crypto.randomUUID(),store=await reportStorage(env,uid,id,v.content);if(!store)return json({error:"image_storage_not_configured"},503);
   const packed=JSON.stringify({format:"taqariri-sync-v1",content:JSON.parse(store.data),object_key:store.key});
   try{const r=await env.DB.prepare("INSERT INTO reports(id,user_id,title,content_json,schema_version) SELECT ?,?,?,?,2 WHERE (SELECT COUNT(*) FROM reports WHERE user_id=?)<? RETURNING id,revision").bind(id,uid,v.title.trim(),packed,uid,access.report_limit).first();if(!r)await dropAsset(env,store.key);return r?json(r,201):json({error:"report_limit"},409)}catch(e){console.error("sync_reconciliation_required");throw e}
@@ -287,7 +288,8 @@ async function productApi(env,req,path){
  }
  if(method==="PUT"){
   const v=await body(req,8*1024*1024);if(!bounded(v.title,200)||!v.content||typeof v.content!=="object"||Array.isArray(v.content)||!Number.isInteger(v.revision)||v.revision<1)return json({error:"invalid_request"},400);
-  const previous=await env.DB.prepare("SELECT content_json,schema_version FROM reports WHERE id=? AND user_id=? AND revision=?").bind(id,uid,v.revision).first();if(!previous)return json({error:"not_found_or_conflict"},409);
+   const previous=await env.DB.prepare("SELECT content_json,schema_version FROM reports WHERE id=? AND user_id=? AND revision=?").bind(id,uid,v.revision).first();if(!previous)return json({error:"not_found_or_conflict"},409);
+   if(JSON.stringify(v.content).includes("data:image/")&&!access.cloud_images)return json({error:"cloud_images_not_enabled"},403);
   const store=await reportStorage(env,uid,id,v.content);if(!store)return json({error:"image_storage_not_configured"},503);
   const packed=JSON.stringify({format:"taqariri-sync-v1",content:JSON.parse(store.data),object_key:store.key});
   let r;try{r=await env.DB.prepare("UPDATE reports SET title=?,content_json=?,schema_version=2,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND revision=? RETURNING id,revision").bind(v.title.trim(),packed,id,uid,v.revision).first()}catch(e){console.error("sync_reconciliation_required");throw e}

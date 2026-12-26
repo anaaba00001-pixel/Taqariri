@@ -112,3 +112,13 @@ SOFTWARE.
 #paper .val.empty,#paper .val.empty:before,#paper footer b.val.empty:before{opacity:1}#paper .val.empty:before{color:#4c6267}#paper header .empty:before{color:white}#paper[data-look=clean] header .empty:before,#paper.mono header .empty:before,#paper .val.empty:focus:before{color:#344f55}#paper .val.empty:focus:before{content:none}#paper .slot span{color:#335f61}#paper .val:focus-visible{outline:3px solid #b95300}#services .sub,#services small{color:var(--muted)}
 @media screen and (max-width:600px){#top{max-width:100%;flex-wrap:wrap!important}.workspace,.stage{min-width:0}.legal14{gap:9px;font-size:13px}#services .drawerBody{padding-bottom:24px}#services .drawerTitle button{height:44px;width:44px}#services .seg8 button{min-height:42px}#top strong{font-size:15px}.sheet .val:focus{outline:3px solid teal}#services input,#services textarea,#services select{font-size:16px}#services .tabs8 button{overflow-wrap:anywhere}#services{max-height:100dvh}#services .row>*{min-width:0}#services .bottom8{flex-shrink:0}}
 @media print{.legal14,#privacyChoice{display:none!important}}
+/* Taqariri 2.0 shared visual tokens */
+:root{--brand:#0F766E;--brand-deep:#134E4A;--surface:#fff;--page:#F1F5F9;--ink:#1E293B;--line:#CBD5E1;--focus:#14B8A6}
+body{background:var(--page);color:var(--ink);font-family:Taqariri,SansA,Arial,sans-serif}
+nav#top,nav{background:var(--surface);border-bottom-color:var(--line)}
+#top button.primary,.primary{background:var(--brand);border-color:var(--brand)}
+#top button.primary:hover,.primary:hover{background:var(--brand-deep);border-color:var(--brand-deep)}
+button,input,textarea,select{border-color:var(--line)}
+button:hover{background:#CCFBF1;border-color:var(--focus)}
+section,details{border-color:var(--line);box-shadow:0 3px 10px #134e4c0d}
+#services{background:var(--page)}
