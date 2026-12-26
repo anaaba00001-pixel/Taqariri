@@ -11,6 +11,8 @@
 
 - Local report storage and the legacy dashboard now use `school-editor-v3-<user-id>` after account identification; anonymous data remains in the anonymous device namespace.
 - Cloud links now map the local report ID to the remote report ID, and opening a cloud report creates an independent local copy instead of overwriting a local report.
+- Cloud creates carry `source_local_id`, so a retry after an ambiguous response returns the existing report instead of creating a duplicate.
+- Sync queue processing is serialized, and queued results update only their own local-to-remote link; navigating to another report cannot redirect a pending save.
 - Offline queue records include local ID, remote ID, revision, title, and content; reconnection drains queued reports, including reports not currently open.
 - Autosave marks edits made during an in-flight request and sends the latest local snapshot after the current request finishes.
 - Report imports are serialized by an owner lock and recover a pre-existing source ID after a concurrent unique-key race.
