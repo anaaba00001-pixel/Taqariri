@@ -108,7 +108,7 @@ async function activePlan(env,uid){
 }
 async function entitlement(env,user){
  const active=user&&await activePlan(env,user.user_id);
- return {plan:active?.name||"ظ…ط¬ط§ظ†ظٹط©",plan_id:active?.id||"free",source:active?.source||"free",ends_at:active?.ends_at||null,cloud_reports:Boolean(active&&env.CLOUD_REPORTS_ENABLED==="1"),local_reports:true,cloud_backups:Boolean(active&&env.CLOUD_REPORTS_ENABLED==="1"&&env.REPORT_BUCKET),cloud_images:Boolean(active&&env.CLOUD_REPORTS_ENABLED==="1"&&env.REPORT_BUCKET),report_limit:active?1000:0,folder_limit:active?100:0};
+ return {plan:active?.name||"ظ…ط¬ط§ظ†ظٹط©",plan_id:active?.id||"free",source:active?.source||"free",ends_at:active?.ends_at||null,cloud_reports:Boolean(active&&env.CLOUD_REPORTS_ENABLED==="1"),local_reports:true,cloud_backups:Boolean(active&&env.CLOUD_REPORTS_ENABLED==="1"&&env.REPORT_BUCKET),cloud_images:Boolean(active&&env.CLOUD_REPORTS_ENABLED==="1"&&env.REPORT_BUCKET),report_limit:active?.report_limit||0,folder_limit:active?.folder_limit||0};
 }
 const safeId=s=>typeof s==="string"&&/^[a-zA-Z0-9_-]{1,80}$/.test(s);
 const bounded=(s,max)=>typeof s==="string"&&s.trim().length<=max;
@@ -269,7 +269,7 @@ async function productApi(env,req,path){
   if(method==="GET"){const {results}=await env.DB.prepare("SELECT id,name FROM report_folders WHERE user_id=? ORDER BY name LIMIT 100").bind(uid).all();return json({folders:results})}
   if(method!=="POST")return json({error:"method_not_allowed"},405);
   const v=await body(req);if(!bounded(v.name,80)||!v.name.trim())return json({error:"invalid_request"},400);
-  const id=crypto.randomUUID();const n=await env.DB.prepare("INSERT OR IGNORE INTO report_folders(id,user_id,name) SELECT ?,?,? WHERE (SELECT COUNT(*) FROM report_folders WHERE user_id=?)<100 RETURNING id").bind(id,uid,v.name.trim(),uid).first();return n?json({id,name:v.name.trim()},201):json({error:"duplicate_or_limit"},409);
+  const id=crypto.randomUUID();const n=await env.DB.prepare("INSERT OR IGNORE INTO report_folders(id,user_id,name) SELECT ?,?,? WHERE (SELECT COUNT(*) FROM report_folders WHERE user_id=?)<? RETURNING id").bind(id,uid,v.name.trim(),uid,access.folder_limit).first();return n?json({id,name:v.name.trim()},201):json({error:"duplicate_or_limit"},409);
  }
  if(path==="/api/reports"){
   if(method==="GET"){const {results}=await env.DB.prepare("SELECT id,title,revision,updated_at FROM reports WHERE user_id=? ORDER BY updated_at DESC LIMIT 1000").bind(uid).all();return json({reports:results})}
@@ -277,7 +277,7 @@ async function productApi(env,req,path){
   const v=await body(req,8*1024*1024);if(!bounded(v.title,200)||!v.content||typeof v.content!=="object"||Array.isArray(v.content))return json({error:"invalid_request"},400);
   const id=crypto.randomUUID(),store=await reportStorage(env,uid,id,v.content);if(!store)return json({error:"image_storage_not_configured"},503);
   const packed=JSON.stringify({format:"taqariri-sync-v1",content:JSON.parse(store.data),object_key:store.key});
-  try{const r=await env.DB.prepare("INSERT INTO reports(id,user_id,title,content_json,schema_version) SELECT ?,?,?,?,2 WHERE (SELECT COUNT(*) FROM reports WHERE user_id=?)<1000 RETURNING id,revision").bind(id,uid,v.title.trim(),packed,uid).first();if(!r)await dropAsset(env,store.key);return r?json(r,201):json({error:"report_limit"},409)}catch(e){console.error("sync_reconciliation_required");throw e}
+  try{const r=await env.DB.prepare("INSERT INTO reports(id,user_id,title,content_json,schema_version) SELECT ?,?,?,?,2 WHERE (SELECT COUNT(*) FROM reports WHERE user_id=?)<? RETURNING id,revision").bind(id,uid,v.title.trim(),packed,uid,access.report_limit).first();if(!r)await dropAsset(env,store.key);return r?json(r,201):json({error:"report_limit"},409)}catch(e){console.error("sync_reconciliation_required");throw e}
  }
  const match=path.match(/^\/api\/reports\/([^/]+)$/);if(!match||!safeId(match[1]))return json({error:"not_found"},404);const id=match[1];
  if(method==="GET"){const r=await env.DB.prepare("SELECT id,title,content_json,schema_version,revision,updated_at FROM reports WHERE id=? AND user_id=?").bind(id,uid).first();if(!r)return json({error:"not_found"},404);

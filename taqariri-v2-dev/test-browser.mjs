@@ -37,11 +37,15 @@ try {
     await page.getByRole("heading", { name: /تقاريرك المدرسية/ }).waitFor();
     await page.getByRole("link", { name: /إنشاء حساب/ }).click();
     await page.getByRole("heading", { name: "إنشاء حساب" }).waitFor();
+    await page.goto("http://localhost:4178/");
+    await page.locator('a[href="/editor.html?new=1"]').first().click();
+    assert.match(page.url(), /editor\.html\?new=1/);
     await page.goto("http://localhost:4178/app");
     await page.getByRole("heading", { name: /مرحبًا/ }).waitFor();
     await page.getByRole("complementary").locator('a[href="/app/reports"]').click();
     await page.getByRole("heading", { name: "تقاريري", exact: true }).waitFor();
     await page.getByPlaceholder("اكتب اسم التقرير").fill("اختبار");
+    assert.equal(await page.locator('a[href="/editor.html?sync=report-1"]').count(), 1);
     await page.getByRole("link", { name: "فتح" }).click();
     assert.match(page.url(), /editor.html/);
     await page.goto("http://localhost:4178/admin");
