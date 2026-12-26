@@ -4,17 +4,18 @@ const fresh=()=>({id:uid(),position:'',seal:'',multi:false,rec:'',url:'',digits:
 let d=upgrade(seed||fresh()),db,ready=false,timer,docs=[],busy=0,drag=-1
 const labels=()=>({position:'اسمك',rec:'التوصيات',school:'اسم المدرسة',title:'اسم البرنامج',teacher:d.gender==='f'?'اسم المنفذة':'اسم المنفذ',date:'تاريخ التنفيذ',audience:'الفئة المستهدفة',number:d.gender==='f'?'عدد المستفيدات':'عدد المستفيدين',place:'المكان',goal:'الهدف',desc:'الوصف',proof:'عنوان الشواهد',person:d.gender==='f'?'اسم الموقّعة':'اسم الموقّع',principal:d.gender==='f'?'مديرة المدرسة':'مدير المدرسة'})
 const optional=['teacher','date','audience','number','place','goal','desc'],shown=k=>!d.hide.includes(k),active=()=>d.images.slice(0,d.n),marks=['التوقيع','الختم']
-function fail(){report14('storage');note('تعذّر الحفظ التلقائي. صدّر التقرير إلى Word قبل الإغلاق.')}
+function saveIndicator(text,state='saved'){let e=$('saveStatus');if(e){e.textContent=text;e.dataset.state=state}}
+function fail(){saveIndicator('تعذّر الحفظ','error');report14('storage');note('تعذّر الحفظ التلقائي. صدّر التقرير إلى Word قبل الإغلاق.')}
 function persist(){
- clearTimeout(timer);if(!ready)return
+ clearTimeout(timer);if(!ready)return;saveIndicator('جاري الحفظ…','saving')
  let index=docs.findIndex(x=>x.id===d.id),meta={id:d.id,title:d.title||'تقرير بلا عنوان'}
  if(index<0)docs.unshift(meta);else docs[index]=meta
  try{localStorage.setItem('taqariri-reports-index-v1',JSON.stringify(docs))}catch{}
- try{if(!db){localStorage.setItem(key+d.id,JSON.stringify(d));localStorage.setItem(key,JSON.stringify({docs,id:d.id,profiles}));return}
- let tx=db.transaction('reports','readwrite'),o=tx.objectStore('reports');o.put(d,d.id);o.put({docs,id:d.id,profiles},'list');tx.onabort=fail
+ try{if(!db){localStorage.setItem(key+d.id,JSON.stringify(d));localStorage.setItem(key,JSON.stringify({docs,id:d.id,profiles}));saveIndicator('محفوظ محليًا');return}
+ let tx=db.transaction('reports','readwrite'),o=tx.objectStore('reports');o.put(d,d.id);o.put({docs,id:d.id,profiles},'list');tx.oncomplete=()=>saveIndicator('محفوظ محليًا');tx.onabort=fail
  }catch{fail()}
 }
-function changed(){track();render();clearTimeout(timer);timer=setTimeout(persist,280)}
+function changed(){track();render();saveIndicator('جاري الحفظ…','saving');clearTimeout(timer);timer=setTimeout(persist,280)}
 function boot(){
  function show(){d=upgrade(d);ready=true;setup();track(true);persist();panel();render();
  const q=new URLSearchParams(location.search),id=q.get('report'),template=q.get('template');
@@ -28,7 +29,7 @@ function boot(){
 window.addEventListener('pagehide',persist);document.addEventListener('visibilitychange',()=>{if(document.hidden)persist()})
 function switchTo(x){if(!x)return;d=upgrade(x);track(true);persist();panel();render();scrollTo(0,0)}
 function loadDoc(id){if(busy||!docs.some(t=>t.id===id))return;closeMenu();persist();if(!db){try{switchTo(JSON.parse(localStorage.getItem(key+id)))}catch{fail()}return}let a=db.transaction('reports').objectStore('reports').get(id);a.onsuccess=()=>{checkpoint14(a.result);switchTo(a.result)}}
-function start(copy,template){if(!ready||busy)return;persist();let x=fresh();if(copy){x=JSON.parse(JSON.stringify(d));x.id=uid();x.locked=false;x.title=(d.title||'تقرير')+' (نسخة)'}else{for(let k of ['person','principal','position','gender','role','font','size','color','calendar','hide','caps','n','proof','look','mono','multi','wm','water','digits','profile'])x[k]=d[k]??x[k];try{const p=JSON.parse(localStorage.getItem('taqariri-dashboard-v1'))?.profile||{};x.school=p.school||d.school||'';x.teacher=p.teacher||d.teacher||''}catch{x.school=d.school||'';x.teacher=d.teacher||''} const t={visit:['تقرير زيارة صفية','متابعة أداء الدرس وتوثيق الملاحظات','وصف الزيارة والملاحظات والإجراءات'],activity:['تقرير نشاط مدرسي','توثيق تنفيذ النشاط وتحقيق أهدافه','وصف النشاط والفئة المستهدفة والنتائج'],followup:['تقرير متابعة طالب','متابعة التقدم وتحديد خطوات الدعم','وصف المتابعة والإجراءات المقترحة']};if(Object.hasOwn(t,template)){[x.title,x.goal,x.desc]=t[template];}}switchTo(x)}
+function start(copy,template){if(!ready||busy)return;persist();let x=fresh();if(copy){x=JSON.parse(JSON.stringify(d));x.id=uid();x.locked=false;x.title=(d.title||'تقرير')+' (نسخة)'}else{for(let k of ['person','principal','position','gender','role','font','size','color','calendar','hide','caps','n','proof','look','mono','multi','wm','water','digits','profile'])x[k]=d[k]??x[k];try{const p=JSON.parse(localStorage.getItem('taqariri-dashboard-v1'))?.profile||{};x.school=p.school||d.school||'';x.teacher=p.teacher||d.teacher||''}catch{x.school=d.school||'';x.teacher=d.teacher||''} const t={visit:['تقرير زيارة صفية','متابعة أداء الدرس وتوثيق الملاحظات','وصف الزيارة والملاحظات والإجراءات'],activity:['تقرير نشاط مدرسي','توثيق تنفيذ النشاط وتحقيق أهدافه','وصف النشاط والفئة المستهدفة والنتائج'],followup:['تقرير متابعة طالب','متابعة التقدم وتحديد خطوات الدعم','وصف المتابعة والإجراءات المقترحة']};if(Object.hasOwn(t,template)){[x.title,x.goal,x.desc]=t[template];}const custom=templateValues(template);if(custom){Object.assign(x,custom);x.id=uid();x.locked=false;x.images=Array.from({length:6},()=>({src:'',caption:'',fit:false}));x.marks=['','','',''];x.seal='';x.wm='';x.water=false;}}switchTo(x)}
 function resetPage(){if(!busy&&confirm('مسح كل بيانات التقرير الحالي وصوره وتواقيعه وإعادة إعداداته؟ تبقى التقارير الأخرى محفوظة.')){d={...fresh(),id:d.id};refresh();persist()}}
 function set(k,v,rebuild=false){if(d.locked)return;d[k]=v;if(k==='date')d.iso=parseDate(v,d.calendar);if(rebuild)panel();changed()}
 function opts(obj,v){return Object.entries(obj).map(([k,t])=>'<option value="'+k+'" '+(k==v?'selected':'')+'>'+esc(t)+'</option>').join('')}
@@ -258,6 +259,14 @@ function paint(e){if(!painting)return;let c=$('brush'),b=c.getBoundingClientRect
 $('brush').onpointerdown=e=>{painting=true;lastPoint=null;e.currentTarget.setPointerCapture(e.pointerId);paint(e)}
 $('brush').onpointermove=paint;$('brush').onlostpointercapture=$('brush').onpointerup=$('brush').onpointercancel=()=>painting=false
 function commitBlur(){d.images[brushAt].src=$('brush').toDataURL('image/jpeg',.92);$('brushBox').close();refresh();persist();note('تم تطبيق التغبيش على الصورة')}
+async function cloudSyncCurrent(){if(!ready||busy)return;persist();busy++;saveIndicator('جاري المزامنة…','saving');try{
+ const accountResponse=await fetch('/api/account',{credentials:'same-origin',cache:'no-store'});const account=await accountResponse.json();if(!account.authenticated||!account.user?.id){saveIndicator('يلزم تسجيل الدخول','error');return alert('سجّل الدخول أولًا ثم أعد المحاولة.')}
+ const entResponse=await fetch('/api/entitlements',{credentials:'same-origin',cache:'no-store'});const ent=await entResponse.json();if(!ent.cloud_reports){saveIndicator('المزامنة غير مفعّلة','error');return alert('المزامنة السحابية تتطلب اشتراكًا نشطًا وتفعيل الخدمة.')}
+ const mapKey='taqariri-sync:'+account.user.id+':'+d.id;let previous=null;try{previous=JSON.parse(localStorage.getItem(mapKey)||'null')}catch{}
+ const payload={title:String(d.title||'تقرير بلا عنوان').slice(0,200),content:snap(d)};let response;if(previous?.id&&Number.isInteger(previous.revision)){response=await fetch('/api/reports/'+encodeURIComponent(previous.id),{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,revision:previous.revision})})}else{response=await fetch('/api/reports',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})}
+ let result={};try{result=await response.json()}catch{}if(response.status===409){saveIndicator('تعارض يحتاج مراجعة','error');return alert('توجد نسخة أحدث في الحساب. افتح النسخة السحابية من لوحة العميل قبل إرسال تعديلاتك.')};if(!response.ok||!result.id||!Number.isInteger(result.revision))throw Error(result.error||'sync')
+ localStorage.setItem(mapKey,JSON.stringify({id:result.id,revision:result.revision}));saveIndicator('تمت المزامنة');note('تم حفظ التقرير في حسابك السحابي، الإصدار '+result.revision)
+ }catch{saveIndicator('تعذّرت المزامنة','error');alert('تعذّرت المزامنة. بقي التقرير محفوظًا محليًا دون تغيير.')}finally{busy--}}
 async function openSync(id){if(!ready||busy)return;busy++;try{
  const [r,a]=await Promise.all([fetch('/api/reports/'+encodeURIComponent(id),{credentials:'same-origin',cache:'no-store'}),fetch('/api/account',{credentials:'same-origin',cache:'no-store'})]);if(!r.ok||!a.ok)throw Error();const info=await a.json(),remote=await r.json();if(!info.authenticated||!info.user?.id||remote.id!==id||!Number.isInteger(remote.revision))throw Error();
  const report=validate(remote.content);if(confirm('فتح نسخة محلية مرتبطة بالتقرير السحابي؟ لن تُحذف أي نسخة موجودة على هذا الجهاز.')){persist();localStorage.setItem('taqariri-sync:'+info.user.id+':'+report.id,JSON.stringify({id:remote.id,revision:remote.revision}));switchTo(report);note('تم فتح الإصدار '+remote.revision+' من التقرير السحابي')}
@@ -1784,6 +1793,12 @@ async function compressed(files){
  return new Blob([...parts,...central,new Uint8Array([80,75,5,6,0,0,0,0,...num(central.length,2),...num(central.length,2),...num(sz,4),...num(offset,4),0,0])],{type:'application/zip'})
 }
 let profiles=[],catalog=[],selection=new Set(),qrCache='',qrValue=''
+const templateStorageKey='taqariri-template-library-v1',templateKeys=['title','goal','desc','rec','proof','gender','role','n','size','font','color','calendar','hide','caps','look','mono','multi','digits']
+function localTemplates(){try{let list=JSON.parse(localStorage.getItem(templateStorageKey)||'[]');return Array.isArray(list)?list.filter(x=>x&&typeof x.id==='string'&&x.values&&typeof x.values==='object'):[]}catch{return []}}
+function templateValues(id){if(!id)return null;return localTemplates().find(x=>x.id===id)?.values||null}
+function saveCurrentTemplate(){if(!ready||busy)return;let name=prompt('اسم القالب',d.title||'قالب جديد')?.trim();if(!name)return;if(name.length>80)return alert('اختر اسمًا لا يتجاوز 80 حرفًا.');let list=localTemplates().filter(x=>x.name!==name);let values=Object.fromEntries(templateKeys.map(k=>[k,Array.isArray(d[k])?[...d[k]]:d[k]]));list.unshift({id:'tpl-'+uid(),name,values,created_at:new Date().toISOString()});try{localStorage.setItem(templateStorageKey,JSON.stringify(list.slice(0,100)));renderTemplateLibrary();note('تم حفظ القالب في مكتبتك')}catch{alert('تعذّر حفظ القالب. تحقق من مساحة التخزين.')};}
+function deleteTemplate(id){let item=localTemplates().find(x=>x.id===id);if(!item||!confirm('حذف القالب «'+item.name+'»؟'))return;localStorage.setItem(templateStorageKey,JSON.stringify(localTemplates().filter(x=>x.id!==id)));renderTemplateLibrary();note('تم حذف القالب')}
+function renderTemplateLibrary(){let box=$('templateLibrary');if(!box)return;let list=localTemplates();box.innerHTML=list.length?list.map(x=>'<div class="templateItem"><button onclick="closeMenu();start(false,\''+x.id+'\')">'+esc(x.name)+'</button><button class="danger" title="حذف القالب" onclick="deleteTemplate(\''+x.id+'\')">×</button></div>').join(''):'<small>لا توجد قوالب محفوظة بعد.</small>'}
 function upgrade(a){return Object.assign({position:'',seal:'',multi:false,rec:'',url:'',digits:'ar',iso:'',wm:'',water:false,locked:false,profile:''},a)}
 const latin=s=>String(s).replace(/[٠-٩]/g,x=>'٠١٢٣٤٥٦٧٨٩'.indexOf(x))
 function nums(s,a=d){return a.digits==='ar'?String(s).replace(/[0-9]/g,x=>'٠١٢٣٤٥٦٧٨٩'[x]):latin(s)}
@@ -1841,7 +1856,7 @@ function saveProfile(){if(!ready||busy)return;let name=prompt('اسم الملف
 function refreshProfiles(){$('profiles').innerHTML='<option value="">تقرير من ملف تعريفي…</option>'+profiles.map((p,i)=>'<option value="'+i+'">'+esc(p.name)+'</option>').join('')}
 function fromProfile(i){if(i===''||busy||!ready)return;persist();let p=profiles[i];switchTo({...fresh(),...p.values,profile:p.name});refreshProfiles()}
 function theme(dark){document.body.classList.toggle('dark',dark);$('themeBtn').textContent=dark?'الوضع الفاتح':'الوضع الداكن';try{localStorage.setItem('schoolTheme',dark?'dark':'light')}catch{}}
-function setup(){refreshProfiles();try{theme(localStorage.getItem('schoolTheme')==='dark')}catch{}}
+function setup(){refreshProfiles();renderTemplateLibrary();try{theme(localStorage.getItem('schoolTheme')==='dark')}catch{}}
 function dateOf(x){return x.iso||parseDate(x.date,x.calendar)}
 async function openArchive(){
  if(busy||!ready)return;persist();try{catalog=(await getAll()).map(upgrade);if(docs.some(meta=>!catalog.some(x=>x.id===meta.id)))throw Error();catalog.sort((a,b)=>dateOf(b).localeCompare(dateOf(a)));selection.clear();$('filterForm').reset();drawList();$('libraryBox').showModal()}catch{alert('تعذّر فتح الأرشيف. تأكد من السماح بالتخزين المحلي.')}}
