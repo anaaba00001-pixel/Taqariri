@@ -9,3 +9,4 @@ body{background:var(--page);color:var(--ink)}
 .primary:hover{background:var(--brand-deep)}
 .panel{border-color:var(--line)}
 .notice{background:#ECFDF5;border-color:#A7F3D0}
+.storage-panel{border-inline-start:4px solid var(--brand)}.usage-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.6rem;color:#526871;font-size:.9rem}.section-head{display:flex;align-items:center;justify-content:space-between;gap:1rem}.actions{gap:.5rem}.actions .btn{padding:.5rem .75rem;min-height:38px}@media(max-width:800px){.usage-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.row-item{align-items:flex-start;flex-direction:column}.row-item .actions{width:100%}}

@@ -25,6 +25,10 @@
 
 Report updates require the caller's current `revision`. A stale revision returns `409`, which lets the client queue offline work and resolve a conflict without overwriting the server copy.
 
+Storage quota accounting includes active and deleted reports, retained report versions, images, and ready backups. The customer UI shows the total and category breakdown, and warns at 80% usage. Exceeding the quota blocks the new write only; it never deletes existing customer data. The development defaults are 100 MiB for the monthly plan and 1 GiB for the yearly plan; the free plan remains without cloud storage.
+
+The editor keeps local data as the source of safety, autosaves to the cloud for an authenticated entitled account, queues failed saves while offline, and stores unresolved conflicts locally until the customer explicitly chooses the local copy.
+
 ## Optional R2 activation
 
 Only after explicit approval and bucket creation, add a binding similar to:

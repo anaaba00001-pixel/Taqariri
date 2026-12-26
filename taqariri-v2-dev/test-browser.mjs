@@ -45,6 +45,7 @@ try {
     await page.getByRole("complementary").locator('a[href="/app/reports"]').click();
     await page.getByRole("heading", { name: "تقاريري", exact: true }).waitFor();
     await page.getByPlaceholder("اكتب اسم التقرير").fill("اختبار");
+    await page.locator('a[href="/editor.html?sync=report-1"]').waitFor();
     assert.equal(await page.locator('a[href="/editor.html?sync=report-1"]').count(), 1);
     await page.getByRole("link", { name: "فتح" }).click();
     assert.match(page.url(), /editor.html/);

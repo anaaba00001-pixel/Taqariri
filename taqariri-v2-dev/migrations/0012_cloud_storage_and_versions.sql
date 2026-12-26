@@ -7,6 +7,8 @@ CREATE INDEX IF NOT EXISTS reports_trash_owner ON reports(user_id,deleted_at,upd
 CREATE UNIQUE INDEX IF NOT EXISTS reports_local_import ON reports(user_id,source_local_id) WHERE source_local_id IS NOT NULL;
 
 ALTER TABLE plans ADD COLUMN storage_limit_bytes INTEGER NOT NULL DEFAULT 0 CHECK(storage_limit_bytes>=0);
+UPDATE plans SET storage_limit_bytes=104857600 WHERE id='monthly' AND storage_limit_bytes=0;
+UPDATE plans SET storage_limit_bytes=1073741824 WHERE id='yearly' AND storage_limit_bytes=0;
 
 CREATE TABLE IF NOT EXISTS report_versions(
  id TEXT PRIMARY KEY,
